@@ -35,6 +35,7 @@ class DnsArgs(BaseModel):
 class DnsTool(ToolAdapter):
     name = "dns"
     binary = "dig"
+    self_test_args = ("-v",)
 
     def register_operations(self) -> None:
         self._op(OperationSpec(

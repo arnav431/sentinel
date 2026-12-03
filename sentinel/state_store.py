@@ -188,6 +188,51 @@ class StateStore:
             ).fetchall()
         return [ToolInvocation.model_validate_json(r[0]) for r in rows]
 
+    def successful_tool_names(self) -> set[str]:
+        """Tools with at least one persisted, successful real invocation."""
+        with self._conn() as conn:
+            rows = conn.execute("SELECT data FROM invocations").fetchall()
+        successful: set[str] = set()
+        for row in rows:
+            try:
+                invocation = ToolInvocation.model_validate_json(row[0])
+            except Exception:
+                continue
+            if (
+                invocation.exit_code == 0
+                and not invocation.timed_out
+                and not invocation.error
+                and invocation.completed_at is not None
+            ):
+                successful.add(invocation.tool_name)
+        return successful
+
+    def latest_tool_self_test_results(self) -> dict[str, bool]:
+        """Latest persisted `sentinel -test` result for each adapter."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT data FROM invocations WHERE operation = 'self_test'"
+            ).fetchall()
+        latest: dict[str, ToolInvocation] = {}
+        for row in rows:
+            try:
+                invocation = ToolInvocation.model_validate_json(row[0])
+            except Exception:
+                continue
+            previous = latest.get(invocation.tool_name)
+            current_time = invocation.completed_at or invocation.started_at
+            previous_time = (previous.completed_at or previous.started_at) if previous else None
+            if previous is None or (current_time is not None and (previous_time is None or current_time > previous_time)):
+                latest[invocation.tool_name] = invocation
+        return {
+            name: (
+                invocation.exit_code == 0
+                and not invocation.timed_out
+                and not invocation.error
+            )
+            for name, invocation in latest.items()
+        }
+
     # ---- Hypotheses --------------------------------------------------
     def save_hypothesis(self, hyp: Hypothesis) -> None:
         hyp.updated_at = datetime.now(timezone.utc)

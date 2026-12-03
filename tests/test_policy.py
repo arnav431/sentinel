@@ -88,3 +88,35 @@ def test_nuclei_rejects_unapproved_tags(policy: PolicyEngine, in_scope_assessmen
             in_scope_assessment, proposed,
             {"url": "http://10.10.10.5/", "tags": "exploits,rce"},
         )
+
+
+def test_tshark_live_summary_requires_approval_and_scope(
+    policy: PolicyEngine, in_scope_assessment: Assessment, monkeypatch,
+):
+    monkeypatch.setattr(policy.registry.get("tshark"), "is_operation_installed", lambda _op: True)
+    proposed = ProposedAction(tool_name="tshark", operation="live_summary", rationale="test")
+    validated = policy.validate_action(
+        in_scope_assessment, proposed,
+        {"target": "10.10.10.5", "interface": "1", "duration_seconds": 10},
+    )
+    assert validated.needs_approval is True
+
+    with pytest.raises(PolicyViolation):
+        policy.validate_action(
+            in_scope_assessment, proposed,
+            {"target": "8.8.8.8", "interface": "1", "duration_seconds": 10},
+        )
+
+
+def test_ssh_credential_verification_is_single_pair_and_requires_approval(
+    policy: PolicyEngine, in_scope_assessment: Assessment, monkeypatch,
+):
+    monkeypatch.setattr(policy.registry.get("ssh"), "is_operation_installed", lambda _op: True)
+    proposed = ProposedAction(tool_name="ssh", operation="verify_credentials", rationale="test")
+    validated = policy.validate_action(
+        in_scope_assessment, proposed,
+        {"host": "10.10.10.5", "port": 22, "username": "nathan", "password": "secret"},
+    )
+
+    assert validated.needs_approval is True
+    assert "secret" not in validated.argv

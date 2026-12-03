@@ -72,3 +72,35 @@ def test_executor_caps_output_size(store: StateStore, tmp_settings: Settings):
     inv = executor.run("assess_cap", validated)
     stdout, _ = executor.read_output(inv)
     assert len(stdout) <= 10
+
+
+def test_executor_passes_operation_environment_without_persisting_secret(
+    store: StateStore, tmp_settings: Settings,
+):
+    validated = _validated_echo_action()
+    validated.operation.build_env = lambda _args: {"SENTINEL_TEST_SECRET": "hidden-value"}
+    validated.argv = [
+        sys.executable, "-c",
+        "import os; print(os.environ.get('SENTINEL_TEST_SECRET'))",
+    ]
+
+    inv = Executor(store, tmp_settings).run("assess_secret", validated)
+    stdout, _ = Executor(store, tmp_settings).read_output(inv)
+    persisted = store.list_invocations("assess_secret")[0]
+
+    assert "hidden-value" in stdout
+    assert "hidden-value" not in " ".join(persisted.args)
+
+
+def test_executor_inherits_console_for_interactive_operations(
+    store: StateStore, tmp_settings: Settings,
+):
+    validated = _validated_echo_action()
+    validated.operation.interactive = True
+    validated.argv = [sys.executable, "-c", "pass"]
+    with patch("subprocess.run", wraps=subprocess.run) as mock_run:
+        inv = Executor(store, tmp_settings).run("assess_interactive", validated)
+    _, kwargs = mock_run.call_args
+    assert kwargs["capture_output"] is False
+    assert kwargs["timeout"] is None
+    assert inv.exit_code == 0

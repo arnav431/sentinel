@@ -45,6 +45,7 @@ class NucleiTool(ToolAdapter):
 
     name = "nuclei"
     binary = "nuclei"
+    self_test_args = ("-version",)
 
     def register_operations(self) -> None:
         self._op(OperationSpec(

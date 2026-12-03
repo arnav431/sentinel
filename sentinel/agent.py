@@ -19,7 +19,7 @@ from sentinel.findings import apply_interpretation
 from sentinel.model_runtime import ModelRuntime, ModelRuntimeError
 from sentinel.planner import build_context, next_plan
 from sentinel.policy import PolicyEngine, PolicyViolation
-from sentinel.schemas import Assessment, AssessmentPhase, PlanStep, Service
+from sentinel.schemas import Assessment, AssessmentPhase, PlanStep, ProposedAction, Service
 from sentinel.scope import ScopeManager
 from sentinel.state_store import StateStore
 from sentinel.tools.base import ToolRegistry
@@ -34,6 +34,10 @@ class StepOutcome:
     skipped_reason: Optional[str] = None
     exit_code: Optional[int] = None
     timed_out: bool = False
+    interpretation_summary: str = ""
+    new_hypotheses: tuple[str, ...] = ()
+    stdout_excerpt: str = ""
+    stderr_excerpt: str = ""
 
 
 class Agent:
@@ -71,6 +75,7 @@ class Agent:
         assessment: Assessment,
         approval_cb: Optional[ApprovalCallback] = None,
         auto_approve: bool = False,
+        user_request: str | None = None,
     ) -> list[StepOutcome]:
         """Run exactly one plan -> execute cycle. Returns what happened so
         the CLI can render it. Raises PolicyViolation if the iteration
@@ -78,7 +83,10 @@ class Agent:
         self.policy.check_iteration_budget(assessment)
 
         try:
-            plan = next_plan(assessment, self.store, self.registry, self.model)
+            plan = next_plan(
+                assessment, self.store, self.registry, self.model,
+                user_request=user_request,
+            )
         except ModelRuntimeError as exc:
             self.console.print(f"[red]Model error:[/red] {exc}")
             return []
@@ -91,6 +99,30 @@ class Agent:
         assessment.iteration_count += 1
         self.store.save_assessment(assessment)
         return outcomes
+
+    def run_direct_action(
+        self,
+        assessment: Assessment,
+        proposed: ProposedAction,
+        approval_cb: Optional[ApprovalCallback] = None,
+    ) -> StepOutcome:
+        """Execute one explicitly user-directed registered action.
+
+        This bypasses model planning, never policy/scope/approval validation.
+        It is used for unambiguous session intents such as a supplied SSH
+        credential check, where asking the model to choose an alternative is
+        both surprising and unsafe.
+        """
+        self.policy.check_iteration_budget(assessment)
+        step = PlanStep(
+            step_number=assessment.iteration_count + 1,
+            proposed_action=proposed,
+            expected_evidence="Result of the explicitly requested validated action.",
+        )
+        outcome = self._run_step(assessment, step, approval_cb, auto_approve=False)
+        assessment.iteration_count += 1
+        self.store.save_assessment(assessment)
+        return outcome
 
     def _run_step(
         self,
@@ -120,9 +152,14 @@ class Agent:
                 return StepOutcome(step=step, executed=False, skipped_reason="approval denied")
 
         inv = self.executor.run(assessment.assessment_id, validated)
+        interpretation_summary = ""
+        new_hypotheses: tuple[str, ...] = ()
 
-        if inv.exit_code == 0 and not inv.timed_out and not inv.error:
-            stdout, stderr = self.executor.read_output(inv)
+        stdout, stderr = self.executor.read_output(inv)
+        if (
+            inv.exit_code == 0 and not inv.timed_out and not inv.error
+            and not validated.operation.interactive
+        ):
             if validated.operation.parse_output:
                 try:
                     parsed = validated.operation.parse_output(stdout, stderr, inv.exit_code)
@@ -139,12 +176,18 @@ class Agent:
                     "stdout_excerpt": stdout[:8000],
                 })
                 apply_interpretation(assessment.assessment_id, self.store, interpretation)
+                interpretation_summary = interpretation.summary.strip()
+                new_hypotheses = tuple(interpretation.new_hypotheses)
             except ModelRuntimeError as exc:
                 self.console.print(f"[yellow]Could not interpret output:[/yellow] {exc}")
 
         return StepOutcome(
             step=step, executed=True,
             exit_code=inv.exit_code, timed_out=inv.timed_out,
+            interpretation_summary=interpretation_summary,
+            new_hypotheses=new_hypotheses,
+            stdout_excerpt=stdout[:8000],
+            stderr_excerpt=stderr[:2000],
         )
 
     def _action_args(self, proposed) -> dict:

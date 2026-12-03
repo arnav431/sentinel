@@ -8,6 +8,7 @@ invocation record regardless of outcome.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import time
 from datetime import datetime, timezone
@@ -42,15 +43,26 @@ class Executor:
         stderr_path = evidence_dir / f"{inv.invocation_id}.stderr.txt"
 
         try:
-            proc = subprocess.run(
-                validated.argv,
-                capture_output=True,
-                text=True,
-                timeout=self.settings.tool_timeout_s,
-                shell=False,
-            )
-            stdout = proc.stdout[: self.settings.max_output_bytes]
-            stderr = proc.stderr[: self.settings.max_output_bytes]
+            child_env = os.environ.copy()
+            if validated.operation.build_env:
+                child_env.update(validated.operation.build_env(validated.args))
+            if validated.operation.interactive:
+                proc = subprocess.run(
+                    validated.argv, capture_output=False, text=False,
+                    timeout=None, shell=False, env=child_env,
+                )
+                stdout, stderr = "", ""
+            else:
+                proc = subprocess.run(
+                    validated.argv,
+                    capture_output=True,
+                    text=True,
+                    timeout=self.settings.tool_timeout_s,
+                    shell=False,
+                    env=child_env,
+                )
+                stdout = proc.stdout[: self.settings.max_output_bytes]
+                stderr = proc.stderr[: self.settings.max_output_bytes]
             stdout_path.write_text(stdout, encoding="utf-8", errors="replace")
             stderr_path.write_text(stderr, encoding="utf-8", errors="replace")
             inv.exit_code = proc.returncode

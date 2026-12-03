@@ -5,7 +5,7 @@ beginner-level Hack The Box labs and vulnerable VMs. It uses
 [OpenRouter](https://openrouter.ai) to access a hosted LLM that plans each
 step, a deterministic policy engine decides what's actually allowed to
 run, and a fixed set of tool adapters (Nmap, HTTP, SMB, FTP, SSH, DNS,
-Nuclei, and OWASP ZAP) do the real work. Each adapter exposes a limited
+TShark, Nuclei, and OWASP ZAP) do the real work. Each adapter exposes a limited
 set of validated operations; see `sentinel -t` for registered tools and
 their local install status.
 
@@ -41,7 +41,12 @@ python -m venv .venv
 python -m pip install -e .
 ```
 
-Install the security tools you want to use, such as Nmap, curl, smbclient, an FTP client, an SSH client, dig, Nuclei, and OWASP ZAP. Ensure the required executables are on `PATH`. Set `OPENROUTER_API_KEY` in your shell or copy `.env.example` to `.env` and set it there.
+Install the security tools you want to use, such as Nmap, curl, TShark (included with Wireshark), smbclient, an FTP client, an SSH client, dig, Nuclei, and OWASP ZAP. Ensure the required executables are on `PATH`. On Windows, Sentinel also detects TShark at `C:\Program Files\Wireshark\tshark.exe`. Set `OPENROUTER_API_KEY` in your shell or copy `.env.example` to `.env` and set it there.
+
+TShark supports four bounded operations: interface listing; a 5–60 second live
+summary filtered to the authorized target; read-only summaries of existing
+`.pcap`, `.pcapng`, or `.cap` files up to 512 MiB; and approval-gated protocol
+details for HTTP, FTP, DNS, or TCP. Capture contents remain untrusted evidence.
 
 The repository includes HTB SOC Analyst prerequisites material under
 `knowledge/curated/htb-soc-analyst-prerequisites/` (see its README and
@@ -57,6 +62,22 @@ sentinel -a 10.10.10.5
 
 Starting an assessment asks you to confirm authorization, then saves a new target to scope automatically. You do not need a separate scope command. Use `sentinel -c` to ask beginner-friendly questions about SQL, Bash, TShark syntax, and lab workflows; chat explains commands but does not execute arbitrary shell scripts. TShark itself must be installed locally to analyze packet captures outside chat.
 
+Inside an authorized assessment session, Sentinel can run one command at a time on the
+target over SSH with `ssh run <command>`. It uses credentials recovered from that
+assessment's validated evidence, asks for approval before every command, and prints the
+remote stdout/stderr. Commands run remotely (never through the local shell) and are also
+saved with the assessment evidence.
+
+Use `ssh shell` to open a manual interactive terminal after the same credential and
+scope checks. Sentinel asks for approval, attaches the current console to the target,
+and returns to the investigation prompt when the remote shell exits.
+
+After the initial reconnaissance steps, `sentinel -a` prints a compact recap of observed
+services and opens an investigation prompt. Tell Sentinel what to investigate in plain
+English, such as `investigate the MySQL service` or `inspect the web server`. Each request
+is converted into one registered tool operation, checked against scope and argument
+schemas, and executed only after any required approval. Use `--no-session` for scripts.
+
 Sentinel stores searchable chunks in a local SQLite database under `data/` and retrieves relevant excerpts for model prompts. This is retrieval-augmented generation (RAG), not model fine-tuning; the OpenRouter model weights remain unchanged. Retrieved excerpts are sent to OpenRouter with the prompt, so do not index private or confidential materials. Supported formats are text, Markdown, RST, and text-based PDFs; scanned PDFs need OCR first.
 
 
@@ -68,7 +89,8 @@ Sentinel stores searchable chunks in a local SQLite database under `data/` and r
 | `sentinel knowledge search <query>` | Search indexed reference excerpts. |
 | `sentinel -c` | Interactive chat with the configured OpenRouter model about the current assessment. Never executes tools from chat. |
 | `sentinel -t` | List registered tools, install status, versions, operations. |
-| `sentinel -a <target> [--rounds N] [--max-iterations N]` | Confirm authorization and run up to 3 feedback-driven tool steps by default; new targets are saved to scope automatically. |
+| `sentinel -test` | Run bounded, local-only smoke tests for installed adapters and persist their current Tested OK result. |
+| `sentinel -a <target> [--max-iterations N] [--no-session]` | Confirm authorization, run the internal reconnaissance bootstrap, then enter the plain-English investigation session by default. |
 | `sentinel -s` | Status of the current/most recent (or `--assessment <id>`) assessment. |
 | `sentinel -f` | List findings with severity, confidence, verification status. |
 | `sentinel -r [--format markdown\|json\|both]` | Generate a report. |

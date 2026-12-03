@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from sentinel.schemas import Assessment, AssessmentPhase, Finding, FindingSeverity, Service, VerificationStatus
+from datetime import datetime, timedelta, timezone
+
+from sentinel.schemas import Assessment, AssessmentPhase, Finding, FindingSeverity, Service, ToolInvocation, VerificationStatus
 from sentinel.state_store import StateStore
 
 
@@ -57,3 +59,31 @@ def test_finding_persistence(store: StateStore):
     findings = store.list_findings("assess_1")
     assert len(findings) == 1
     assert findings[0].title == "Anonymous FTP login"
+
+
+def test_successful_tool_names_comes_from_real_completed_invocations(store: StateStore):
+    store.save_invocation(ToolInvocation(
+        assessment_id="assess_1", tool_name="nmap", operation="discover",
+        exit_code=0, completed_at=datetime.now(timezone.utc),
+    ))
+    store.save_invocation(ToolInvocation(
+        assessment_id="assess_1", tool_name="http", operation="fetch_page",
+        exit_code=1, completed_at=datetime.now(timezone.utc),
+    ))
+
+    assert store.successful_tool_names() == {"nmap"}
+
+
+def test_latest_self_test_result_overrides_older_result(store: StateStore):
+    now = datetime.now(timezone.utc)
+    store.save_invocation(ToolInvocation(
+        assessment_id="__tool_self_test__", tool_name="tshark", operation="self_test",
+        exit_code=0, started_at=now, completed_at=now,
+    ))
+    store.save_invocation(ToolInvocation(
+        assessment_id="__tool_self_test__", tool_name="tshark", operation="self_test",
+        exit_code=1, error="failed", started_at=now + timedelta(seconds=1),
+        completed_at=now + timedelta(seconds=1),
+    ))
+
+    assert store.latest_tool_self_test_results() == {"tshark": False}

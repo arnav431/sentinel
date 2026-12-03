@@ -10,7 +10,9 @@ argv list handed straight to `subprocess`. No shell=True, anywhere.
 from __future__ import annotations
 
 import abc
+import os
 import shutil
+import subprocess
 from dataclasses import dataclass, field
 from typing import Any, Callable, Type
 
@@ -28,6 +30,8 @@ class OperationSpec:
     build_argv: Callable[[BaseModel], list[str]]
     parse_output: Callable[[str, str, int], dict[str, Any]] | None = None
     binary: str | None = None
+    build_env: Callable[[BaseModel], dict[str, str]] | None = None
+    interactive: bool = False
 
 
 @dataclass
@@ -44,6 +48,7 @@ class ToolStatus:
 class ToolAdapter(abc.ABC):
     name: str
     binary: str  # executable looked up on PATH
+    self_test_args: tuple[str, ...] = ("--version",)
 
     def __init__(self) -> None:
         self._operations: dict[str, OperationSpec] = {}
@@ -69,9 +74,20 @@ class ToolAdapter(abc.ABC):
         return shutil.which(operation.binary or self.binary) is not None
 
     def version(self) -> str | None:
-        """Override for tools that support a fast --version check.
-        Must not raise; return None if unavailable."""
-        return None
+        """Return the first useful line from the adapter's local smoke test."""
+        try:
+            result = subprocess.run(
+                self.self_test_argv(), capture_output=True, text=True,
+                timeout=5, shell=False,
+            )
+            output = result.stdout or result.stderr or ""
+            return next((line.strip() for line in output.splitlines() if line.strip()), None)
+        except Exception:
+            return None
+
+    def self_test_argv(self) -> list[str]:
+        """A bounded, local-only smoke test; must not contact a target."""
+        return [self.binary, *self.self_test_args]
 
     def status(self) -> ToolStatus:
         installed = self.is_installed()
@@ -118,8 +134,12 @@ def default_registry() -> ToolRegistry:
     from sentinel.tools.dns import DnsTool
     from sentinel.tools.nuclei import NucleiTool
     from sentinel.tools.zap import ZapTool
+    from sentinel.tools.tshark import TSharkTool
 
     registry = ToolRegistry()
-    for cls in (NmapTool, HttpTool, SshTool, FtpTool, SmbTool, DnsTool, NucleiTool, ZapTool):
+    for cls in (
+        NmapTool, HttpTool, SshTool, FtpTool, SmbTool, DnsTool,
+        NucleiTool, ZapTool, TSharkTool,
+    ):
         registry.register(cls())
     return registry

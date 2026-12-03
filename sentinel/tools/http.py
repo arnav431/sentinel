@@ -81,6 +81,16 @@ class HttpTool(ToolAdapter):
             build_argv=lambda a: ["curl", "-s", "-S", "-I", "--max-time", "15", a.url],
         ))
         self._op(OperationSpec(
+            name="fetch_page",
+            description="Fetch the public response body, following redirects, with a one-megabyte limit.",
+            args_model=FetchArgs,
+            risk=ActionRisk.SAFE,
+            build_argv=lambda a: [
+                "curl", "-s", "-S", "-L", "--max-time", "15",
+                "--max-filesize", "1048576", a.url,
+            ],
+        ))
+        self._op(OperationSpec(
             name="fingerprint",
             description="Identify web technologies in use (WhatWeb).",
             args_model=FingerprintArgs,

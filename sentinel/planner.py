@@ -49,7 +49,12 @@ def build_context(assessment: Assessment, store: StateStore, registry: ToolRegis
         "hypotheses": [h.model_dump(mode="json") for h in hypotheses],
         "findings": [f.model_dump(mode="json") for f in findings],
         "completed_operations": [
-            {"tool": i.tool_name, "operation": i.operation, "exit_code": i.exit_code}
+            {
+                "tool": i.tool_name,
+                "operation": i.operation,
+                "args": i.args,
+                "exit_code": i.exit_code,
+            }
             for i in invocations
         ],
         "available_operations": available_operations,
@@ -61,6 +66,9 @@ def next_plan(
     store: StateStore,
     registry: ToolRegistry,
     model: ModelRuntime,
+    user_request: str | None = None,
 ) -> Plan:
     context = build_context(assessment, store, registry)
+    if user_request:
+        context["user_request"] = user_request
     return model.create_plan(context)

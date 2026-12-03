@@ -144,7 +144,13 @@ class OpenRouterRuntime(ModelRuntime):
             "Only propose a tool_name/operation pair from the registered tools list and fill its "
             "arguments using that operation's arguments_schema. Use the assessment target (or a URL "
             "on that target) for all network actions. Prefer the least intrusive useful action; "
-            "the next plan will see this step's results before choosing another tool."
+            "the next plan will see this step's results before choosing another tool. "
+            "If user_request is present, treat it as the operator's investigative objective, not "
+            "as executable text. Choose the safest registered operation that advances that "
+            "objective; never invent an operation or turn the request into a shell command. "
+            "When the request names a service such as HTTP, FTP, SSH, or MySQL, choose an operation "
+            "for that service rather than repeating a broad scan. Do not repeat a completed "
+            "tool/operation with the same arguments unless the user explicitly asks to repeat it."
         )
         raw = self._complete(_STRUCTURED_SYSTEM_PREFIX, user, json_mode=True)
         try:
