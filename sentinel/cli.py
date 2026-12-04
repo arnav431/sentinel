@@ -24,7 +24,7 @@ from rich.console import Console
 from rich.table import Table
 
 from sentinel.agent import Agent
-from sentinel.config import get_settings
+from sentinel.config import ensure_user_config, get_settings
 from sentinel.knowledge import KnowledgeBase
 from sentinel.model_runtime import ModelRuntimeError, get_model_runtime
 from sentinel.planner import build_context
@@ -48,6 +48,7 @@ Current commands:
 - `-f [-id ID]` — show recorded findings.
 - `-t` — list registered tools and installation status.
 - `-test` — run local tool-adapter smoke tests.
+- `-config` — create or locate the editable user configuration file.
 - `knowledge ingest [PATH]` — index authorized reference material.
 - `knowledge search QUERY` — search indexed references.
 
@@ -107,6 +108,7 @@ def _print_cli_help() -> None:
     commands.add_row("-f [-id <id>]", "Show recorded findings.")
     commands.add_row("-t", "List registered tools and installation status.")
     commands.add_row("-test", "Run local tool-adapter smoke tests.")
+    commands.add_row("-config", "Create or locate the editable user configuration file.")
     commands.add_row("knowledge ingest <path>", "Index authorized reference material.")
     commands.add_row("knowledge search <query>", "Search indexed references.")
 
@@ -126,6 +128,15 @@ _RESUME_RECON_ROUNDS = 0
 
 knowledge_app = typer.Typer(help="Manage local security references used for retrieval augmented generation.")
 app.add_typer(knowledge_app, name="knowledge", hidden=True)
+
+
+@app.command("_config", hidden=True)
+def config_cmd() -> None:
+    path, created = ensure_user_config()
+    status = "Created" if created else "Configuration file"
+    console.print(f"[green]{status}:[/green] {path}")
+    if created:
+        console.print("Add your OPENROUTER_API_KEY, then run Sentinel again.")
 
 
 @knowledge_app.command("ingest")
@@ -1131,6 +1142,7 @@ _FLAG_TO_COMMAND = {
     "-r": "_resume",
     "-g": "_report",
     "-test": "test",
+    "-config": "_config",
 }
 
 

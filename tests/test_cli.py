@@ -109,6 +109,25 @@ def test_short_g_rewrites_to_hidden_report_command():
     assert _rewrite_argv(["-g", "assess_123"]) == ["_report", "assess_123"]
 
 
+def test_config_shortcut_rewrites_to_hidden_config_command():
+    from sentinel.cli import _rewrite_argv
+
+    assert _rewrite_argv(["-config"]) == ["_config"]
+
+
+def test_config_command_creates_editable_user_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("SENTINEL_CONFIG_DIR", str(tmp_path / "config"))
+
+    result = runner.invoke(_app(), ["_config"])
+
+    assert result.exit_code == 0
+    config_path = tmp_path / "config" / ".env"
+    assert config_path.is_file()
+    assert "Created:" in result.stdout
+    assert ".env" in result.stdout
+    assert "OPENROUTER_API_KEY=" in config_path.read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize("argv", [["resume", "assess_123"], ["-resume", "assess_123"]])
 def test_legacy_resume_commands_are_removed(argv):
     result = runner.invoke(_app(), argv)
