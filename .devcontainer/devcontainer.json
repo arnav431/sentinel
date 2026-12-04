@@ -1,12 +1,42 @@
 {
-  "name": "Sentinel Demo",
-  "image": "mcr.microsoft.com/devcontainers/python:3.11",
-  "onCreateCommand": "sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y nmap tshark curl smbclient dnsutils openssh-client sshpass && pip install -e .",
-  "postCreateCommand": "sentinel -t",
-  "hostRequirements": { "cpus": 2 },
+  "name": "Sentinel Security Lab",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": ".."
+  },
+  "remoteUser": "vscode",
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+  "containerEnv": {
+    "SENTINEL_DATA_DIR": "${containerWorkspaceFolder}/data",
+    "SENTINEL_KNOWLEDGE_DIR": "${containerWorkspaceFolder}/knowledge",
+    "PYTHONUNBUFFERED": "1"
+  },
+  "runArgs": [
+    "--cap-add=NET_ADMIN",
+    "--cap-add=NET_RAW"
+  ],
   "secrets": {
     "OPENROUTER_API_KEY": {
-      "description": "Your OpenRouter API key for the hosted LLM"
+      "description": "OpenRouter API key used by Sentinel. Add it as a GitHub Codespaces secret; never commit it.",
+      "documentationUrl": "https://openrouter.ai/keys"
+    },
+    "OPENROUTER_MODEL": {
+      "description": "Optional OpenRouter model ID. Defaults to openrouter/free in the Codespace."
+    }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python",
+        "ms-python.vscode-pylance",
+        "ms-azuretools.vscode-docker"
+      ],
+      "settings": {
+        "python.defaultInterpreterPath": "/usr/local/bin/python",
+        "python.testing.pytestEnabled": true,
+        "python.testing.unittestEnabled": false,
+        "terminal.integrated.defaultProfile.linux": "bash"
+      }
     }
   }
 }

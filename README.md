@@ -2,6 +2,8 @@
 
 ### Agentic Penetration Testing and Cybersecurity Learning Assistant
 
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/arnav431/sentinel?quickstart=1)
+
 Sentinel is a terminal-based security assessment assistant for **authorized**
 Hack The Box labs, training networks, and intentionally vulnerable machines.
 It combines a hosted LLM with real security tools, evidence-backed planning,
@@ -91,6 +93,19 @@ availability and provider rate limits can change.
 
 Clone the full repository to receive the application, tests, training pipeline,
 synthetic datasets, curated knowledge, and documentation.
+
+### Browser-based GitHub Codespaces
+
+Open the repository in a preconfigured browser-based Linux environment:
+
+```text
+https://codespaces.new/arnav431/sentinel?quickstart=1
+```
+
+The Codespace automatically installs Sentinel, Nmap, TShark, curl, SMBClient,
+FTP, DNS, and SSH tooling. Add `OPENROUTER_API_KEY` as a GitHub Codespaces
+secret instead of committing it. See [CODESPACES.md](CODESPACES.md) for setup,
+verification, report commands, and the important HTB VPN/network limitation.
 
 ### Windows PowerShell
 
