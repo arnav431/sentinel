@@ -132,8 +132,24 @@ class SshTool(ToolAdapter):
             ],
             build_env=lambda a: {"SENTINEL_SSH_PASSWORD": a.password},
         ))
+        self._op(OperationSpec(
+            name="find_flags",
+            description=(
+                "After successful authentication, search a bounded set of common lab "
+                "directories for files named user.txt or root.txt. Does not read file contents."
+            ),
+            args_model=VerifyCredentialsArgs,
+            risk=ActionRisk.INTRUSIVE,
+            binary=sys.executable,
+            build_argv=lambda a: [
+                sys.executable, "-m", "sentinel.ssh_runner",
+                "--host", a.host, "--port", str(a.port), "--username", a.username,
+                "--find-flags",
+            ],
+            build_env=lambda a: {"SENTINEL_SSH_PASSWORD": a.password},
+        ))
 
     def is_operation_installed(self, operation: OperationSpec) -> bool:
-        if operation.name in {"verify_credentials", "execute_command", "interactive_shell"}:
+        if operation.name in {"verify_credentials", "execute_command", "interactive_shell", "find_flags"}:
             return importlib.util.find_spec("paramiko") is not None
         return super().is_operation_installed(operation)

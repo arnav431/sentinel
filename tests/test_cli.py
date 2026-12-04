@@ -40,6 +40,34 @@ def test_findings_with_no_assessments_reports_cleanly():
     assert result.exit_code != 0
 
 
+def test_assessments_command_handles_empty_store():
+    result = runner.invoke(_app(), ["assessments"])
+
+    assert result.exit_code == 0
+    assert "No assessments found" in result.stdout
+
+
+def test_assessments_command_lists_saved_assessments():
+    from sentinel.config import get_settings
+    from sentinel.schemas import Assessment, AssessmentPhase
+    from sentinel.state_store import StateStore
+
+    assessment = Assessment(
+        target="10.10.10.5",
+        scope_id="scope_test",
+        phase=AssessmentPhase.INVESTIGATION,
+    )
+    StateStore(get_settings().db_path).save_assessment(assessment)
+
+    result = runner.invoke(_app(), ["assessments"])
+
+    assert result.exit_code == 0
+    assert "Saved Assessments" in result.stdout
+    assert assessment.assessment_id in result.stdout
+    assert "10.10.10.5" in result.stdout
+    assert "investigation" in result.stdout
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -109,6 +137,12 @@ def test_short_g_rewrites_to_hidden_report_command():
     assert _rewrite_argv(["-g", "assess_123"]) == ["_report", "assess_123"]
 
 
+def test_short_l_rewrites_to_assessments_command():
+    from sentinel.cli import _rewrite_argv
+
+    assert _rewrite_argv(["-l"]) == ["assessments"]
+
+
 def test_config_shortcut_rewrites_to_hidden_config_command():
     from sentinel.cli import _rewrite_argv
 
@@ -149,6 +183,7 @@ def test_root_help_lists_only_current_public_syntax():
     assert "-c -a TARGET" in result.stdout
     assert "-r ID" in result.stdout
     assert "-g ID" in result.stdout
+    assert "-l" in result.stdout
     assert "-resume" not in result.stdout
     assert "report --assessment" not in result.stdout
     assert "resume <" not in result.stdout
@@ -160,7 +195,7 @@ def test_short_help_alias_is_removed():
     assert result.exit_code != 0
 
 
-def test_report_format_option_is_removed():
+def test_report_format_rejects_unsupported_value():
     result = runner.invoke(_app(), ["_report", "assess_123", "--format", "json"])
 
     assert result.exit_code != 0

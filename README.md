@@ -58,7 +58,8 @@ arbitrary commands.
   tool history
 - Retrieval-augmented generation from authorized PDF, Markdown, RST, and text
   references
-- Resumable interactive assessments and Markdown reports
+- Resumable interactive assessments with Markdown and PDF reports
+- Structured `user.txt` / `root.txt` capture evidence highlighted in Markdown, PDF, and JSON reports
 - Training and evaluation experiments separated from the active runtime
 
 ## Safety boundary
@@ -223,7 +224,7 @@ Ask for the next investigation in plain English:
 [Sentinel] : ...
 ```
 
-Inside the session, use `status`, `report`, `help`, `exit`, or `quit`.
+Inside the session, use `status`, `report`, `report pdf`, `help`, `exit`, or `quit`.
 
 ### 4. Resume or report
 
@@ -241,7 +242,9 @@ sentinel -g assess_ab12cd34ef56
 | `sentinel -a <target>` | Run reconnaissance, save the assessment, print services, and exit. |
 | `sentinel -c -a <target>` | Start an assessment and continue interactively. |
 | `sentinel -r <id>` | Resume a saved assessment. |
-| `sentinel -g <id>` | Generate its Markdown report. |
+| `sentinel -g <id>` | Generate its Markdown report (default). |
+| `sentinel -g <id> --format pdf` | Generate its branded PDF report. |
+| `sentinel -l` | List saved assessments, newest first. |
 | `sentinel -c` | Open general cybersecurity and assessment chat. |
 | `sentinel -s` | Show the latest assessment status. |
 | `sentinel -s -id <id>` | Show a selected assessment status. |
@@ -300,7 +303,7 @@ sentinel/executor.py      validated argv execution; never shell=True
 sentinel/tools/           bounded adapters with Pydantic argument schemas
 sentinel/state_store.py   SQLite persistence
 sentinel/findings.py      hypotheses and evidence-backed findings
-sentinel/reports.py       Markdown assessment reporting
+sentinel/reports.py       Markdown, PDF, and JSON assessment reporting
 sentinel/knowledge.py     local reference ingestion and retrieval
 ```
 

@@ -9,12 +9,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import json
 from typing import Callable, Optional
 
 from rich.console import Console
 
 from sentinel.config import Settings
+from sentinel.credentials import recovered_ftp_credentials
 from sentinel.executor import Executor
+from sentinel.flag_capture import parse_flag_capture
 from sentinel.findings import apply_interpretation
 from sentinel.model_runtime import ModelRuntime, ModelRuntimeError
 from sentinel.planner import build_context, next_plan
@@ -149,7 +152,7 @@ class Agent:
         proposed = step.proposed_action
         try:
             validated = self.policy.validate_action(
-                assessment, proposed, self._action_args(proposed)
+                assessment, proposed, self._action_args(assessment, proposed)
             )
         except PolicyViolation as exc:
             self.console.print(f"[yellow]Skipped step {step.step_number}:[/yellow] {exc}")
@@ -171,6 +174,24 @@ class Agent:
         new_hypotheses: tuple[str, ...] = ()
 
         stdout, stderr = self.executor.read_output(inv)
+        if (
+            inv.exit_code == 0 and not inv.timed_out and not inv.error
+            and validated.tool.name == "ssh"
+            and validated.operation.name == "execute_command"
+        ):
+            capture = parse_flag_capture(
+                validated.args.command,
+                stdout,
+                host=validated.args.host,
+                username=validated.args.username,
+            )
+            if capture is not None:
+                self.store.save_output(OutputRecord(
+                    assessment_id=assessment.assessment_id,
+                    kind="flag_capture",
+                    role="system",
+                    content=json.dumps(capture, sort_keys=True),
+                ))
         if (
             inv.exit_code == 0 and not inv.timed_out and not inv.error
             and not validated.operation.interactive
@@ -214,7 +235,7 @@ class Agent:
             stderr_excerpt=stderr[:2000],
         )
 
-    def _action_args(self, proposed) -> dict:
+    def _action_args(self, assessment: Assessment, proposed) -> dict:
         args = dict(proposed.arguments)
         if proposed.target_hint and not any(key in args for key in ("target", "host", "url", "name")):
             tool = self.registry.get(proposed.tool_name)
@@ -222,6 +243,19 @@ class Agent:
             fields = operation.args_model.model_fields if operation else {}
             target_field = next((key for key in ("target", "host", "url", "name") if key in fields), "target")
             args[target_field] = proposed.target_hint
+        if proposed.tool_name == "ssh" and proposed.operation in {
+            "verify_credentials", "find_flags", "interactive_shell", "execute_command",
+        }:
+            args.setdefault("host", assessment.target)
+            args.setdefault("port", 22)
+            if "username" not in args or "password" not in args:
+                recovered = recovered_ftp_credentials(
+                    assessment, self.store, self.settings.evidence_dir,
+                )
+                if recovered is not None:
+                    username, password = recovered
+                    args.setdefault("username", username)
+                    args.setdefault("password", password)
         return args
 
     def resume_assessment(self, assessment_id: str) -> Assessment:

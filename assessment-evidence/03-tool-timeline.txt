@@ -1,0 +1,11 @@
+Tool invocation timeline for assess_7156d9a42d80
+
+1. nmap.discover
+   Exit code: 0
+   Timed out: False
+   Error: none
+
+2. nmap.service_scan
+   Exit code: 0
+   Timed out: False
+   Error: none

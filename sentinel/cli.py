@@ -11,7 +11,6 @@ literal requested syntax (`sentinel -c`, `sentinel -a target.htb`, ...).
 """
 from __future__ import annotations
 
-import csv
 import re
 import subprocess
 import webbrowser
@@ -25,11 +24,12 @@ from rich.table import Table
 
 from sentinel.agent import Agent
 from sentinel.config import ensure_user_config, get_settings
+from sentinel.credentials import recovered_ftp_credentials
 from sentinel.knowledge import KnowledgeBase
 from sentinel.model_runtime import ModelRuntimeError, get_model_runtime
 from sentinel.planner import build_context
 from sentinel.policy import PolicyViolation
-from sentinel.reports import generate_markdown_report
+from sentinel.reports import generate_markdown_report, generate_pdf_report
 from sentinel.schemas import ActionRisk, AssessmentPhase, OutputRecord, PlanStep, ProposedAction, ToolDependencyResult, ToolInvocation
 from sentinel.scope import ScopeError, ScopeManager
 from sentinel.state_store import StateStore
@@ -42,7 +42,8 @@ Current commands:
 - `-a TARGET` — start an assessment, print discovered services and its ID, then exit.
 - `-c -a TARGET` — start an assessment and enter the interactive session.
 - `-r ID` — resume a saved assessment.
-- `-g ID` — generate the assessment's Markdown report.
+- `-g ID [--format markdown|pdf]` — generate an assessment report.
+- `-l` — list saved assessments.
 - `-c` — open general Sentinel chat.
 - `-s [-id ID]` — show assessment status.
 - `-f [-id ID]` — show recorded findings.
@@ -103,6 +104,7 @@ def _print_cli_help() -> None:
     commands.add_row("-c -a <target>", "Start an assessment in interactive mode.")
     commands.add_row("-r <id>", "Resume a saved assessment.")
     commands.add_row("-g <id>", "Generate the assessment report.")
+    commands.add_row("-l", "List saved assessments.")
     commands.add_row("-c", "Open general Sentinel chat.")
     commands.add_row("-s [-id <id>]", "Show assessment status.")
     commands.add_row("-f [-id <id>]", "Show recorded findings.")
@@ -445,28 +447,7 @@ def _is_ssh_auth_request(text: str) -> bool:
 
 
 def _recovered_ftp_credentials(assessment, store: StateStore, evidence_dir: Path) -> tuple[str, str] | None:
-    allowed_root = (evidence_dir / assessment.assessment_id).resolve()
-    for invocation in reversed(store.list_invocations(assessment.assessment_id)):
-        if invocation.tool_name != "tshark" or invocation.operation != "protocol_details":
-            continue
-        if not invocation.stdout_path:
-            continue
-        path = Path(invocation.stdout_path).resolve()
-        if not path.is_relative_to(allowed_root) or not path.is_file() or path.stat().st_size > 5 * 1024 * 1024:
-            continue
-        username: str | None = None
-        try:
-            with path.open("r", encoding="utf-8", errors="replace", newline="") as handle:
-                for row in csv.DictReader(handle):
-                    command = (row.get("ftp.request.command") or "").upper()
-                    argument = row.get("ftp.request.arg") or ""
-                    if command == "USER":
-                        username = argument
-                    elif command == "PASS" and username and argument:
-                        return username, argument
-        except (OSError, csv.Error):
-            continue
-    return None
+    return recovered_ftp_credentials(assessment, store, evidence_dir)
 
 
 def _handle_ssh_auth_request(
@@ -528,6 +509,30 @@ def _handle_ssh_auth_request(
         console.print(f"\n{_SENTINEL_PREFIX}[red]{exc}[/red]")
         return True
     _print_outcomes([outcome])
+    if outcome.executed and outcome.exit_code == 0 and not outcome.timed_out:
+        flag_search = ProposedAction(
+            tool_name="ssh",
+            operation="find_flags",
+            rationale=(
+                f"Search common lab directories as {username!r} for user.txt and root.txt "
+                "without reading their contents."
+            ),
+            arguments={
+                "host": assessment.target,
+                "port": 22,
+                "username": username,
+                "password": password,
+            },
+            risk=ActionRisk.INTRUSIVE,
+        )
+        try:
+            search_outcome = agent.run_direct_action(
+                assessment, flag_search, approval_cb=_approval_prompt,
+            )
+        except PolicyViolation as exc:
+            console.print(f"\n{_SENTINEL_PREFIX}[red]{exc}[/red]")
+            return True
+        _print_outcomes([search_outcome])
     return True
 
 
@@ -553,6 +558,45 @@ def _handle_ssh_command_request(
         arguments={
             "host": assessment.target, "port": 22, "username": username,
             "password": password, "command": command,
+        },
+        risk=ActionRisk.INTRUSIVE,
+    )
+    try:
+        outcome = agent.run_direct_action(assessment, proposed, approval_cb=_approval_prompt)
+    except PolicyViolation as exc:
+        console.print(f"\n{_SENTINEL_PREFIX}[red]{exc}[/red]")
+        return True
+    _print_outcomes([outcome])
+    return True
+
+
+def _handle_ssh_flag_search_request(
+    request: str, agent: Agent, assessment, store: StateStore,
+) -> bool:
+    normalized = " ".join(request.lower().strip(" ?. !\t\r\n").split())
+    asks_search = any(word in normalized for word in ("find", "search", "locate", "look for"))
+    names_flag = any(term in normalized for term in ("flag", "user.txt", "root.txt"))
+    if not (asks_search and names_flag):
+        return False
+
+    recovered = _recovered_ftp_credentials(assessment, store, agent.settings.evidence_dir)
+    if recovered is None:
+        console.print(
+            f"\n{_SENTINEL_PREFIX}I need a validated credential pair before I "
+            "can search the authorized target for lab flag files."
+        )
+        return True
+    username, password = recovered
+    proposed = ProposedAction(
+        tool_name="ssh",
+        operation="find_flags",
+        rationale=(
+            f"Search common lab directories as {username!r} for files named user.txt "
+            "or root.txt without reading their contents."
+        ),
+        arguments={
+            "host": assessment.target, "port": 22, "username": username,
+            "password": password,
         },
         risk=ActionRisk.INTRUSIVE,
     )
@@ -629,10 +673,13 @@ def _print_outcomes(outcomes) -> None:
                 console.print(outcome.interpretation_summary)
             if action.tool_name == "ssh" and action.operation == "interactive_shell":
                 console.print("Returned from the manual SSH terminal.")
-            elif action.tool_name == "ssh" and action.operation == "execute_command":
+            elif action.tool_name == "ssh" and action.operation in {"execute_command", "find_flags"}:
                 if outcome.stdout_excerpt:
-                    console.print("[bold]Remote stdout:[/bold]")
+                    label = "Flag paths" if action.operation == "find_flags" else "Remote stdout"
+                    console.print(f"[bold]{label}:[/bold]")
                     console.print(outcome.stdout_excerpt, markup=False)
+                elif action.operation == "find_flags":
+                    console.print("No readable user.txt or root.txt files were found in the bounded search paths.")
                 if outcome.stderr_excerpt:
                     console.print("[bold yellow]Remote stderr:[/bold yellow]")
                     console.print(outcome.stderr_excerpt, markup=False)
@@ -676,12 +723,6 @@ def _assessment_session(agent: Agent, assessment, store: StateStore) -> None:
             _print_sentinel_prefix()
             _print_assessment_summary(assessment, store)
             continue
-        if _handle_ssh_shell_request(request, agent, assessment, store):
-            continue
-        if _handle_ssh_command_request(request, agent, assessment, store):
-            continue
-        if _handle_ssh_auth_request(request, agent, assessment, store):
-            continue
         if _is_browser_request(request):
             _open_latest_page(assessment, store)
             continue
@@ -697,8 +738,11 @@ def _assessment_session(agent: Agent, assessment, store: StateStore) -> None:
         if _is_summary_request(request):
             _print_discovery_summary(assessment, store)
             continue
-        if command == "report":
-            path = generate_markdown_report(assessment, store, agent.settings.reports_dir)
+        if command in {"report", "report markdown", "report pdf"}:
+            generator = generate_pdf_report if command == "report pdf" else generate_markdown_report
+            path = generator(assessment, store, agent.settings.reports_dir)
+            assessment.report_paths.append(str(path))
+            store.save_assessment(assessment)
             console.print(f"\n{_SENTINEL_PREFIX}[green]Report written:[/green] {path}")
             continue
         try:
@@ -1016,6 +1060,35 @@ def assess_cmd(
 
 
 # --------------------------------------------------------------------------
+# sentinel -l   Saved assessments
+# --------------------------------------------------------------------------
+@app.command("assessments", hidden=True)
+def assessments_cmd() -> None:
+    """List saved assessments, newest first."""
+    _, store, _, _ = _context()
+    assessments = store.list_assessments()
+    if not assessments:
+        console.print("[dim]No assessments found. Start one with 'sentinel -a <target>'.[/dim]")
+        return
+
+    table = Table(title="Saved Assessments")
+    table.add_column("Assessment ID", style="bold cyan", no_wrap=True)
+    table.add_column("Target")
+    table.add_column("Phase")
+    table.add_column("Status")
+    table.add_column("Findings", justify="right")
+    for assessment in assessments:
+        table.add_row(
+            assessment.assessment_id,
+            assessment.target,
+            assessment.phase.value,
+            assessment.status,
+            str(len(store.list_findings(assessment.assessment_id))),
+        )
+    console.print(table)
+
+
+# --------------------------------------------------------------------------
 # sentinel -s   Status
 # --------------------------------------------------------------------------
 @app.command("status", hidden=True)
@@ -1075,12 +1148,24 @@ def findings_cmd(assessment_id: Optional[str] = typer.Option(None, "-id")):
 def report_cmd(
     assessment_id: str = typer.Argument(...),
     out_dir: Optional[Path] = typer.Option(None, "--out", help="Output directory (defaults to configured reports dir)."),
+    report_format: str = typer.Option("markdown", "--format", "-f", help="Report format: markdown or pdf."),
 ):
+    normalized_format = report_format.strip().lower()
+    generators = {"markdown": generate_markdown_report, "md": generate_markdown_report, "pdf": generate_pdf_report}
+    generator = generators.get(normalized_format)
+    if generator is None:
+        console.print("[red]Unsupported report format. Choose 'markdown' or 'pdf'.[/red]")
+        raise typer.Exit(code=2)
+
     settings, store, _, _ = _context()
     assessment = _resolve_assessment(store, assessment_id)
     target_dir = out_dir or settings.reports_dir
 
-    path = generate_markdown_report(assessment, store, target_dir)
+    try:
+        path = generator(assessment, store, target_dir)
+    except RuntimeError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1)
     assessment.report_paths.append(str(path))
     store.save_assessment(assessment)
     console.print(f"[green]Report written:[/green] {path}")
@@ -1129,7 +1214,7 @@ def resume_cmd(
 
 # --------------------------------------------------------------------------
 # Compatibility shim for the exact requested flag-style syntax:
-#   sentinel -c | -t | -a <target> | -s | -f | -r <assessment_id> | -g <assessment_id>
+#   sentinel -c | -t | -a <target> | -l | -s | -f | -r <assessment_id> | -g <assessment_id>
 # Typer/Click model subcommands as words; this rewrites argv before Click
 # ever sees it so both styles work: `sentinel -c` and `sentinel chat`.
 # --------------------------------------------------------------------------
@@ -1141,6 +1226,7 @@ _FLAG_TO_COMMAND = {
     "-f": "findings",
     "-r": "_resume",
     "-g": "_report",
+    "-l": "assessments",
     "-test": "test",
     "-config": "_config",
 }

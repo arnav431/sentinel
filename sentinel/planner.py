@@ -27,6 +27,18 @@ def build_context(assessment: Assessment, store: StateStore, registry: ToolRegis
             if not tool.is_operation_installed(op):
                 continue
             schema = op.args_model.model_json_schema()
+            properties = dict(schema.get("properties", {}))
+            required = list(schema.get("required", []))
+            backend_supplied: list[str] = []
+            if tool.name == "ssh" and op.name in {
+                "verify_credentials", "find_flags", "interactive_shell", "execute_command",
+            }:
+                for field in ("username", "password"):
+                    if field in properties:
+                        properties.pop(field)
+                        backend_supplied.append(field)
+                    if field in required:
+                        required.remove(field)
             available_operations.append({
                 "tool_name": tool.name,
                 "operation": op.name,
@@ -34,9 +46,10 @@ def build_context(assessment: Assessment, store: StateStore, registry: ToolRegis
                 "risk": op.risk.value,
                 "arguments_schema": {
                     "type": "object",
-                    "properties": schema.get("properties", {}),
-                    "required": schema.get("required", []),
+                    "properties": properties,
+                    "required": required,
                 },
+                "backend_supplied_arguments": backend_supplied,
             })
 
     return {

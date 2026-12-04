@@ -233,3 +233,15 @@ def test_ssh_interactive_shell_is_explicit_and_intrusive():
     assert operation.interactive is True
     assert operation.risk == ActionRisk.INTRUSIVE
     assert "secret" not in argv
+
+
+def test_ssh_flag_search_is_fixed_bounded_and_intrusive():
+    args = VerifyCredentialsArgs(
+        host="10.10.10.5", port=22, username="nathan", password="secret",
+    )
+    _, operation = default_registry().resolve("ssh", "find_flags")
+    argv = operation.build_argv(args)
+
+    assert argv[-1] == "--find-flags"
+    assert operation.risk == ActionRisk.INTRUSIVE
+    assert "secret" not in argv

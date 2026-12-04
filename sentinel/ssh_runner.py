@@ -62,6 +62,7 @@ def main() -> int:
     parser.add_argument("--username", required=True)
     parser.add_argument("--command", default="id")
     parser.add_argument("--interactive", action="store_true")
+    parser.add_argument("--find-flags", action="store_true")
     args = parser.parse_args()
 
     password = os.environ.pop("SENTINEL_SSH_PASSWORD", "")
@@ -94,7 +95,15 @@ def main() -> int:
             channel = client.invoke_shell(term="xterm", width=120, height=40)
             return _bridge_terminal(channel)
 
-        _stdin, stdout, stderr = client.exec_command(args.command, timeout=10)
+        command = args.command
+        if args.find_flags:
+            command = (
+                "find / -xdev "
+                "\\( -path /proc -o -path /sys -o -path /dev -o -path /run \\) -prune -o "
+                "-type f \\( -name user.txt -o -name root.txt \\) -print "
+                "2>/dev/null | head -n 20"
+            )
+        _stdin, stdout, stderr = client.exec_command(command, timeout=10)
         output = stdout.read(1024 * 1024).decode("utf-8", errors="replace").strip()
         error = stderr.read(4096).decode("utf-8", errors="replace").strip()
         status = stdout.channel.recv_exit_status()

@@ -6,7 +6,8 @@ from rich.console import Console
 
 from sentinel.agent import StepOutcome
 from sentinel.cli import _handle_ssh_auth_request, _recovered_ftp_credentials
-from sentinel.schemas import Assessment, ToolInvocation
+from sentinel.schemas import Assessment, ProposedAction, ToolInvocation
+from sentinel.tools.base import default_registry
 
 
 def test_recovered_ftp_credentials_are_read_only_from_assessment_evidence(store, tmp_path):
@@ -111,3 +112,36 @@ def test_explicit_out_of_scope_ssh_host_is_refused_before_action(store, tmp_path
         "use ssh nathan@10.10.10.99 with the recovered password",
         FakeAgent(), assessment, store,
     ) is True
+
+
+def test_model_selected_ssh_operation_receives_backend_credentials(store, tmp_path):
+    from sentinel.agent import Agent
+
+    evidence_dir = tmp_path / "evidence"
+    assessment = Assessment(target="10.10.10.5", scope_id="scope_test")
+    store.save_assessment(assessment)
+    assessment_dir = evidence_dir / assessment.assessment_id
+    assessment_dir.mkdir(parents=True)
+    output = assessment_dir / "ftp.stdout.txt"
+    output.write_text(
+        "ftp.request.command,ftp.request.arg\nUSER,nathan\nPASS,lab-password!\n",
+        encoding="utf-8",
+    )
+    store.save_invocation(ToolInvocation(
+        assessment_id=assessment.assessment_id, tool_name="tshark",
+        operation="protocol_details", stdout_path=str(output), exit_code=0,
+    ))
+
+    agent = object.__new__(Agent)
+    agent.store = store
+    agent.settings = SimpleNamespace(evidence_dir=evidence_dir)
+    agent.registry = default_registry()
+    proposed = ProposedAction(
+        tool_name="ssh", operation="find_flags", rationale="model-selected",
+        arguments={"host": "10.10.10.5", "port": 22},
+    )
+
+    arguments = agent._action_args(assessment, proposed)
+
+    assert arguments["username"] == "nathan"
+    assert arguments["password"] == "lab-password!"

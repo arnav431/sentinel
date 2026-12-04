@@ -150,7 +150,13 @@ class OpenRouterRuntime(ModelRuntime):
             "objective; never invent an operation or turn the request into a shell command. "
             "When the request names a service such as HTTP, FTP, SSH, or MySQL, choose an operation "
             "for that service rather than repeating a broad scan. Do not repeat a completed "
-            "tool/operation with the same arguments unless the user explicitly asks to repeat it."
+            "tool/operation with the same arguments unless the user explicitly asks to repeat it. "
+            "Arguments listed as backend_supplied_arguments are injected only after planning; omit "
+            "them and never invent credentials. For SSH: choose verify_credentials when the user "
+            "asks to authenticate or log in; choose find_flags when the user asks to find user.txt, "
+            "root.txt, or flag files; choose interactive_shell only when the user explicitly asks "
+            "for an interactive terminal; choose execute_command only when the user explicitly "
+            "provides an exact command using 'ssh run' or 'ssh exec', and copy only that command."
         )
         raw = self._complete(_STRUCTURED_SYSTEM_PREFIX, user, json_mode=True)
         try:

@@ -1,0 +1,9 @@
+Sentinel one-shot assessment output
+Reconstructed from the persisted assessment record using the CLI's one-shot format.
+
+Found 4 open services:
+  135/tcp msrpc - Microsoft Windows RPC
+  139/tcp netbios-ssn - Microsoft Windows netbios-ssn
+  445/tcp microsoft-ds
+  3306/tcp mysql - MySQL
+assessment started assess_7156d9a42d80

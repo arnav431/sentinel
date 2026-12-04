@@ -107,3 +107,40 @@ def test_ssh_runner_opens_interactive_channel(monkeypatch):
     ])
     assert ssh_runner.main() == 0
     assert bridged == [channel]
+
+
+def test_ssh_runner_uses_fixed_bounded_flag_search(monkeypatch, capsys):
+    from sentinel import ssh_runner
+
+    commands = []
+    class Channel:
+        def recv_exit_status(self): return 0
+    class Stream:
+        channel = Channel()
+        def read(self, _limit): return b"/home/nathan/user.txt"
+    class Client:
+        def set_missing_host_key_policy(self, _policy): pass
+        def connect(self, **_kwargs): pass
+        def exec_command(self, command, timeout):
+            commands.append(command)
+            return None, Stream(), Stream()
+        def close(self): pass
+    fake = SimpleNamespace(
+        SSHClient=Client, AutoAddPolicy=lambda: object(),
+        AuthenticationException=type("AuthenticationException", (Exception,), {}),
+    )
+    monkeypatch.setitem(sys.modules, "paramiko", fake)
+    monkeypatch.setenv("SENTINEL_SSH_PASSWORD", "secret")
+    monkeypatch.setattr(sys, "argv", [
+        "ssh_runner", "--host", "10.10.10.5", "--port", "22",
+        "--username", "nathan", "--find-flags",
+    ])
+
+    assert ssh_runner.main() == 0
+    assert len(commands) == 1
+    assert "find / -xdev" in commands[0]
+    assert "-path /proc" in commands[0]
+    assert "-path /sys" in commands[0]
+    assert "user.txt" in commands[0]
+    assert "root.txt" in commands[0]
+    assert "/home/nathan/user.txt" in capsys.readouterr().out

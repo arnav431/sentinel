@@ -1,0 +1,9 @@
+Command: sentinel -s -id assess_7156d9a42d80
+
+Assessment assess_7156d9a42d80 - target 192.168.29.204
+  Phase: recon   Status: active
+  Iterations: 2/40
+  Services discovered: 4
+  Findings: 0
+  Tool invocations: 2
+  Pending approvals: 0
