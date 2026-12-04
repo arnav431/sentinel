@@ -61,6 +61,14 @@ class ActionRisk(str, enum.Enum):
     INTRUSIVE = "intrusive"  # requires explicit human approval
 
 
+class ToolDependencyResult(BaseModel):
+    binary: str
+    installed: bool
+    version: Optional[str] = None
+    tested_ok: bool = False
+    error: Optional[str] = None
+
+
 class ScopeEntry(BaseModel):
     scope_id: str = Field(default_factory=lambda: new_id("scope"))
     target: str
@@ -85,6 +93,7 @@ class ToolInvocation(BaseModel):
     stderr_path: Optional[str] = None
     timed_out: bool = False
     error: Optional[str] = None
+    dependency_results: list[ToolDependencyResult] = Field(default_factory=list)
 
 
 class Service(BaseModel):
@@ -141,6 +150,16 @@ class PendingApproval(BaseModel):
     decided: bool = False
     approved: Optional[bool] = None
     decided_at: Optional[datetime] = None
+
+
+class OutputRecord(BaseModel):
+    """One append-only user, model, or session output event."""
+    output_id: str = Field(default_factory=lambda: new_id("out"))
+    assessment_id: str
+    kind: str
+    role: str = "system"
+    content: str
+    created_at: datetime = Field(default_factory=_now)
 
 
 class Assessment(BaseModel):

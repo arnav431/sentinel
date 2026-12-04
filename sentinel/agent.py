@@ -19,7 +19,7 @@ from sentinel.findings import apply_interpretation
 from sentinel.model_runtime import ModelRuntime, ModelRuntimeError
 from sentinel.planner import build_context, next_plan
 from sentinel.policy import PolicyEngine, PolicyViolation
-from sentinel.schemas import Assessment, AssessmentPhase, PlanStep, ProposedAction, Service
+from sentinel.schemas import Assessment, AssessmentPhase, OutputRecord, PlanStep, ProposedAction, Service
 from sentinel.scope import ScopeManager
 from sentinel.state_store import StateStore
 from sentinel.tools.base import ToolRegistry
@@ -82,14 +82,29 @@ class Agent:
         budget is exhausted."""
         self.policy.check_iteration_budget(assessment)
 
+        if user_request:
+            self.store.save_output(OutputRecord(
+                assessment_id=assessment.assessment_id,
+                kind="session_request", role="user", content=user_request,
+            ))
+
         try:
             plan = next_plan(
                 assessment, self.store, self.registry, self.model,
                 user_request=user_request,
             )
         except ModelRuntimeError as exc:
+            self.store.save_output(OutputRecord(
+                assessment_id=assessment.assessment_id,
+                kind="model_error", role="system", content=str(exc),
+            ))
             self.console.print(f"[red]Model error:[/red] {exc}")
             return []
+
+        self.store.save_output(OutputRecord(
+            assessment_id=assessment.assessment_id,
+            kind="model_plan", role="assistant", content=plan.model_dump_json(),
+        ))
 
         outcomes: list[StepOutcome] = []
         for step in plan.steps:
@@ -175,10 +190,19 @@ class Agent:
                     "exit_code": inv.exit_code,
                     "stdout_excerpt": stdout[:8000],
                 })
+                self.store.save_output(OutputRecord(
+                    assessment_id=assessment.assessment_id,
+                    kind="model_interpretation", role="assistant",
+                    content=interpretation.model_dump_json(),
+                ))
                 apply_interpretation(assessment.assessment_id, self.store, interpretation)
                 interpretation_summary = interpretation.summary.strip()
                 new_hypotheses = tuple(interpretation.new_hypotheses)
             except ModelRuntimeError as exc:
+                self.store.save_output(OutputRecord(
+                    assessment_id=assessment.assessment_id,
+                    kind="model_error", role="system", content=str(exc),
+                ))
                 self.console.print(f"[yellow]Could not interpret output:[/yellow] {exc}")
 
         return StepOutcome(

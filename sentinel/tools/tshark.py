@@ -82,9 +82,29 @@ class TSharkTool(ToolAdapter):
         found = shutil.which("tshark")
         if found:
             return found
-        program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
-        candidate = Path(program_files) / "Wireshark" / "tshark.exe"
-        return str(candidate) if candidate.is_file() else "tshark"
+        roots = [
+            os.environ.get("ProgramFiles"),
+            os.environ.get("ProgramW6432"),
+            os.environ.get("ProgramFiles(x86)"),
+            str(Path(os.environ["LOCALAPPDATA"]) / "Programs")
+            if os.environ.get("LOCALAPPDATA") else None,
+            r"C:\Program Files",
+        ]
+        for root in dict.fromkeys(item for item in roots if item):
+            candidate = Path(root) / "Wireshark" / "tshark.exe"
+            if candidate.is_file():
+                return str(candidate)
+        return "tshark"
+
+    def resolve_binary(self, binary: str) -> str:
+        if binary == self.binary:
+            return self._executable()
+        return super().resolve_binary(binary)
+
+    def dependency_self_test_argv(self, binary: str) -> list[str]:
+        if binary == self.binary:
+            return [self._executable(), "--version"]
+        return super().dependency_self_test_argv(binary)
 
     def is_installed(self) -> bool:
         executable = self._executable()

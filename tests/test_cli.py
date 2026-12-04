@@ -95,6 +95,152 @@ def test_flag_style_self_test_is_rewritten():
     assert _rewrite_argv(["-test"]) == ["test"]
 
 
+def test_short_r_rewrites_to_hidden_resume_command():
+    from sentinel.cli import _rewrite_argv
+
+    assert _rewrite_argv(["-r", "assess_123"]) == ["_resume", "assess_123"]
+    assert _rewrite_argv(["resume", "assess_123"]) == ["resume", "assess_123"]
+    assert _rewrite_argv(["-resume", "assess_123"]) == ["-resume", "assess_123"]
+
+
+def test_short_g_rewrites_to_hidden_report_command():
+    from sentinel.cli import _rewrite_argv
+
+    assert _rewrite_argv(["-g", "assess_123"]) == ["_report", "assess_123"]
+
+
+@pytest.mark.parametrize("argv", [["resume", "assess_123"], ["-resume", "assess_123"]])
+def test_legacy_resume_commands_are_removed(argv):
+    result = runner.invoke(_app(), argv)
+
+    assert result.exit_code != 0
+
+
+def test_standalone_report_command_is_removed():
+    result = runner.invoke(_app(), ["report", "assess_123"])
+
+    assert result.exit_code != 0
+
+
+def test_root_help_lists_only_current_public_syntax():
+    result = runner.invoke(_app(), ["--help"])
+
+    assert result.exit_code == 0
+    assert "-a TARGET" in result.stdout
+    assert "-c -a TARGET" in result.stdout
+    assert "-r ID" in result.stdout
+    assert "-g ID" in result.stdout
+    assert "-resume" not in result.stdout
+    assert "report --assessment" not in result.stdout
+    assert "resume <" not in result.stdout
+
+
+def test_short_help_alias_is_removed():
+    result = runner.invoke(_app(), ["-h"])
+
+    assert result.exit_code != 0
+
+
+def test_report_format_option_is_removed():
+    result = runner.invoke(_app(), ["_report", "assess_123", "--format", "json"])
+
+    assert result.exit_code != 0
+
+
+def test_combined_chat_assess_flags_start_interactive_assessment():
+    from sentinel.cli import _rewrite_argv
+
+    assert _rewrite_argv(["-c", "-a", "10.10.10.5"]) == [
+        "assess", "10.10.10.5", "-session",
+    ]
+
+
+def test_startup_art_contains_brand_without_paste_escapes():
+    from sentinel.cli import _STARTUP_ART
+
+    assert "███████╗███████╗" in _STARTUP_ART
+    assert "\\" not in _STARTUP_ART
+
+
+def test_custom_cli_help_is_compact_and_branded(monkeypatch):
+    from io import StringIO
+    from rich.console import Console
+    from sentinel import cli
+
+    buffer = StringIO()
+    monkeypatch.setattr(cli, "console", Console(file=buffer, force_terminal=False))
+
+    cli._print_cli_help()
+
+    output = buffer.getvalue()
+    assert output.startswith("\n")
+    assert "REASON. EXECUTE. SECURE." in output
+    assert "AUTHORIZED SECURITY ASSESSMENT ASSISTANT" in output
+    assert "-a <target>" in output
+    assert "-r <id>" in output
+    assert "-g <id>" in output
+    assert "AUTHORIZED USE ONLY" in output
+    assert "Options" not in output
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["chat"], True),
+        (["chat", "-id", "assess_1"], True),
+        (["_resume", "assess_1"], True),
+        (["assess", "10.10.10.5"], False),
+        (["assess", "10.10.10.5", "-session"], True),
+        (["assess", "10.10.10.5", "-no-session"], False),
+        (["tools"], False),
+        (["test"], False),
+        ([], False),
+    ],
+)
+def test_startup_art_is_shown_for_conversational_modes(argv, expected):
+    from sentinel.cli import _show_startup_art
+
+    assert _show_startup_art(argv) is expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("resume assessment <assess_123>", (True, "assess_123")),
+        ("resume assessment <   >", (True, None)),
+        ("resume assessment", (True, None)),
+        ("some new command", (False, None)),
+    ],
+)
+def test_chat_resume_command_parsing(text, expected):
+    from sentinel.cli import _parse_chat_resume_request
+
+    assert _parse_chat_resume_request(text) == expected
+
+
+def test_resume_summary_lists_recent_steps_without_arguments():
+    from sentinel.cli import _build_resume_summary
+    from sentinel.config import get_settings
+    from sentinel.schemas import Assessment, ToolInvocation
+    from sentinel.state_store import StateStore
+
+    store = StateStore(get_settings().db_path)
+    assessment = Assessment(target="10.10.10.5", scope_id="scope_x")
+    store.save_assessment(assessment)
+    store.save_invocation(ToolInvocation(
+        assessment_id=assessment.assessment_id,
+        tool_name="ssh",
+        operation="verify_credentials",
+        args=["ssh", "user:secret@10.10.10.5"],
+        exit_code=0,
+    ))
+
+    summary = _build_resume_summary(assessment, store)
+
+    assert "ssh.verify_credentials: exit 0" in summary
+    assert "secret" not in summary
+
+
 def test_tool_self_test_command_runs_local_smoke_checks(monkeypatch):
     from sentinel import cli
 
@@ -112,7 +258,7 @@ def test_tool_self_test_command_runs_local_smoke_checks(monkeypatch):
 
 def test_rounds_is_not_a_public_assess_or_resume_option():
     assess_help = runner.invoke(_app(), ["assess", "--help"])
-    resume_help = runner.invoke(_app(), ["resume", "--help"])
+    resume_help = runner.invoke(_app(), ["_resume", "--help"])
 
     assert assess_help.exit_code == 0
     assert resume_help.exit_code == 0

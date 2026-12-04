@@ -1,7 +1,7 @@
 """Sentinel CLI.
 
 Implements the exact primary commands from the spec:
-  sentinel -c | -t | -a <target> | -s | -f | -r | -resume <id>
+  sentinel -c | -t | -a <target> | -s | -f | -r <assessment_id> | -g <assessment_id>
 
 Typer's `-x` short-flag style is emulated with explicit `--c/-c` style
 boolean/callback options on a single-command app, since Typer/Click
@@ -29,26 +29,93 @@ from sentinel.knowledge import KnowledgeBase
 from sentinel.model_runtime import ModelRuntimeError, get_model_runtime
 from sentinel.planner import build_context
 from sentinel.policy import PolicyViolation
-from sentinel.reports import generate_json_report, generate_markdown_report
-from sentinel.schemas import ActionRisk, AssessmentPhase, PlanStep, ProposedAction, ToolInvocation
+from sentinel.reports import generate_markdown_report
+from sentinel.schemas import ActionRisk, AssessmentPhase, OutputRecord, PlanStep, ProposedAction, ToolDependencyResult, ToolInvocation
 from sentinel.scope import ScopeError, ScopeManager
 from sentinel.state_store import StateStore
 from sentinel.tools.base import default_registry
 
+_CLI_HELP = """Sentinel — agentic penetration-testing assistant for authorized lab targets.
+
+Current commands:
+
+- `-a TARGET` — start an assessment, print discovered services and its ID, then exit.
+- `-c -a TARGET` — start an assessment and enter the interactive session.
+- `-r ID` — resume a saved assessment.
+- `-g ID` — generate the assessment's Markdown report.
+- `-c` — open general Sentinel chat.
+- `-s [-id ID]` — show assessment status.
+- `-f [-id ID]` — show recorded findings.
+- `-t` — list registered tools and installation status.
+- `-test` — run local tool-adapter smoke tests.
+- `knowledge ingest [PATH]` — index authorized reference material.
+- `knowledge search QUERY` — search indexed references.
+
+Only assess systems you own or are explicitly authorized to test.
+"""
+
 app = typer.Typer(
     add_completion=False,
-    help="Sentinel — local-first agentic penetration-testing assistant for authorized lab targets.",
+    help=_CLI_HELP,
+    rich_markup_mode="markdown",
+    context_settings={"help_option_names": ["--help"]},
 )
 console = Console()
 
-_SENTINEL_PREFIX = "[bold cyan]\\[sentinel][/bold cyan] : "
+_SENTINEL_PREFIX = "[bold cyan]\\[Sentinel][/bold cyan] : "
 _USER_PREFIX = "[bold #af5fff]\\[User][/bold #af5fff] : "
+_STARTUP_ART = r"""
+███████╗███████╗███╗   ██╗████████╗██╗███╗   ██╗███████╗██╗
+██╔════╝██╔════╝████╗  ██║╚══██╔══╝██║████╗  ██║██╔════╝██║
+███████╗█████╗  ██╔██╗ ██║   ██║   ██║██╔██╗ ██║█████╗  ██║
+╚════██║██╔══╝  ██║╚██╗██║   ██║   ██║██║╚██╗██║██╔══╝  ██║
+███████║███████╗██║ ╚████║   ██║   ██║██║ ╚████║███████╗███████╗
+╚══════╝╚══════╝╚═╝  ╚═══╝   ╚═╝   ╚═╝╚═╝  ╚═══╝╚══════╝╚══════╝
+""".strip("\n")
 
 
 def _print_sentinel_prefix() -> None:
     """Begin a Sentinel reply with consistent chat spacing and styling."""
     console.print()
     console.print(_SENTINEL_PREFIX, end="")
+
+
+def _print_startup_art() -> None:
+    """Render Sentinel's terminal identity once when the CLI starts."""
+    console.print()
+    console.print(_STARTUP_ART, style="bold cyan", markup=False)
+    console.print("\n              REASON. EXECUTE. SECURE.\n\n", style="bold white")
+
+
+def _print_cli_help() -> None:
+    """Render the public CLI without exposing Typer's internal commands."""
+    _print_startup_art()
+    console.print("[bold cyan]AUTHORIZED SECURITY ASSESSMENT ASSISTANT[/bold cyan]")
+    console.print("[dim]Autonomous reconnaissance, evidence tracking, and reporting.[/dim]\n")
+    console.print("[bold white]USAGE[/bold white]")
+    console.print("  [cyan]python -m sentinel.cli[/cyan] [bold]<command>[/bold]\n")
+
+    commands = Table.grid(padding=(0, 3))
+    commands.add_column(style="bold cyan", no_wrap=True)
+    commands.add_column(style="white")
+    commands.add_row("-a <target>", "Start an assessment and print the discovered services.")
+    commands.add_row("-c -a <target>", "Start an assessment in interactive mode.")
+    commands.add_row("-r <id>", "Resume a saved assessment.")
+    commands.add_row("-g <id>", "Generate the assessment report.")
+    commands.add_row("-c", "Open general Sentinel chat.")
+    commands.add_row("-s [-id <id>]", "Show assessment status.")
+    commands.add_row("-f [-id <id>]", "Show recorded findings.")
+    commands.add_row("-t", "List registered tools and installation status.")
+    commands.add_row("-test", "Run local tool-adapter smoke tests.")
+    commands.add_row("knowledge ingest <path>", "Index authorized reference material.")
+    commands.add_row("knowledge search <query>", "Search indexed references.")
+
+    console.print("[bold white]COMMANDS[/bold white]")
+    console.print(commands)
+    console.print(
+        "\n[bold yellow]AUTHORIZED USE ONLY[/bold yellow]  "
+        "[dim]Assess only systems you own or have explicit permission to test.[/dim]"
+    )
 
 # Internal orchestration policy, deliberately not exposed as user-controlled
 # CLI flags. A new assessment gets a short reconnaissance bootstrap; resuming
@@ -58,7 +125,7 @@ _RESUME_RECON_ROUNDS = 0
 
 
 knowledge_app = typer.Typer(help="Manage local security references used for retrieval augmented generation.")
-app.add_typer(knowledge_app, name="knowledge")
+app.add_typer(knowledge_app, name="knowledge", hidden=True)
 
 
 @knowledge_app.command("ingest")
@@ -154,9 +221,9 @@ def _print_assessment_summary(assessment, store: StateStore) -> None:
                 console.print("  - Ask: enumerate the SMB service and visible shares")
                 shown.add("smb")
     console.print("Review status/findings or save a report:")
-    console.print(f"  sentinel -s --assessment {assessment.assessment_id}")
-    console.print(f"  sentinel -f --assessment {assessment.assessment_id}")
-    console.print(f"  sentinel -r --assessment {assessment.assessment_id}")
+    console.print(f"  sentinel -s -id {assessment.assessment_id}")
+    console.print(f"  sentinel -f -id {assessment.assessment_id}")
+    console.print(f"  sentinel -g {assessment.assessment_id}")
 
 
 def _approval_prompt(step: PlanStep) -> bool:
@@ -189,7 +256,12 @@ def _is_summary_request(text: str) -> bool:
     )
 
 
-def _print_discovery_summary(assessment, store: StateStore) -> None:
+def _print_discovery_summary(
+    assessment,
+    store: StateStore,
+    *,
+    include_leads: bool = True,
+) -> None:
     services = store.list_services(assessment.assessment_id)
     findings = store.list_findings(assessment.assessment_id)
     hypotheses = store.list_hypotheses(assessment.assessment_id)
@@ -215,6 +287,9 @@ def _print_discovery_summary(assessment, store: StateStore) -> None:
         console.print(
             "No vulnerability is confirmed yet. Tell me which service you want to investigate next."
         )
+    if not include_leads:
+        return
+
     unique_leads: list[str] = []
     seen: set[str] = set()
     for hypothesis in reversed(hypotheses):
@@ -231,6 +306,24 @@ def _print_discovery_summary(assessment, store: StateStore) -> None:
             console.print(f"  - {lead}")
 
 
+def _print_assessment_start_result(assessment, store: StateStore) -> None:
+    """Print the intentionally small result for one-shot `-a` mode."""
+    services = store.list_services(assessment.assessment_id)
+    if services:
+        noun = "service" if len(services) == 1 else "services"
+        console.print(f"Found {len(services)} open {noun}:")
+        for service in services:
+            product = " ".join(x for x in (service.product, service.version) if x)
+            details = f" — {product}" if product else ""
+            console.print(
+                f"  {service.port}/{service.protocol} "
+                f"{service.service_name or 'unknown'}{details}"
+            )
+    else:
+        console.print("Found no open services in the initial scan.")
+    console.print(f"assessment started {assessment.assessment_id}")
+
+
 def _read_session_input() -> str:
     console.print()
     console.print(_USER_PREFIX, end="")
@@ -240,6 +333,51 @@ def _read_session_input() -> str:
     finally:
         console.file.write("\x1b[0m")
         console.file.flush()
+
+
+def _parse_chat_resume_request(text: str) -> tuple[bool, Optional[str]]:
+    """Parse `resume assessment <id>`; an empty/missing ID means latest."""
+    match = re.fullmatch(
+        r"\s*resume\s+assessment(?:\s+(?:<\s*([^>]*)\s*>|(\S+)))?\s*",
+        text,
+        re.IGNORECASE,
+    )
+    if match is None:
+        return False, None
+    assessment_id = (match.group(1) or match.group(2) or "").strip()
+    return True, assessment_id or None
+
+
+def _build_resume_summary(assessment, store: StateStore, last_step_count: int = 5) -> str:
+    """Build a safe recap without replaying tool arguments or raw secrets."""
+    services = store.list_services(assessment.assessment_id)
+    findings = store.list_findings(assessment.assessment_id)
+    hypotheses = store.list_hypotheses(assessment.assessment_id)
+    invocations = store.list_invocations(assessment.assessment_id)
+
+    lines = [
+        f"Resumed assessment {assessment.assessment_id} for {assessment.target}.",
+        f"Previous summary: status={assessment.status}, phase={assessment.phase.value}, "
+        f"iterations={assessment.iteration_count}/{assessment.max_iterations}.",
+        f"Saved results: {len(services)} service(s), {len(findings)} finding(s), "
+        f"{len(hypotheses)} hypothesis/hypotheses.",
+        "Last steps executed:",
+    ]
+    recent = invocations[-last_step_count:]
+    if not recent:
+        lines.append("  - No tool steps have been executed yet.")
+    for invocation in recent:
+        if invocation.timed_out:
+            result = "timed out"
+        elif invocation.error:
+            result = "error"
+        elif invocation.exit_code is None:
+            result = "incomplete"
+        else:
+            result = f"exit {invocation.exit_code}"
+        lines.append(f"  - {invocation.tool_name}.{invocation.operation}: {result}")
+    lines.append("Ready for your next command.")
+    return "\n".join(lines)
 
 
 def _is_browser_request(text: str) -> bool:
@@ -505,11 +643,6 @@ def _print_outcomes(outcomes) -> None:
 
 
 def _assessment_session(agent: Agent, assessment, store: StateStore) -> None:
-    console.print("\n[bold cyan]Investigation session[/bold cyan]")
-    console.print(
-        "Tell Sentinel what to investigate next in plain English. "
-        "Commands: status, report, help, exit."
-    )
     while True:
         try:
             request = _read_session_input()
@@ -572,9 +705,9 @@ def _assessment_session(agent: Agent, assessment, store: StateStore) -> None:
 # --------------------------------------------------------------------------
 # sentinel -c   Chat
 # --------------------------------------------------------------------------
-@app.command("chat", help="Ask the model about findings, lab concepts, SQL, Bash, or basic Kali tools.")
+@app.command("chat", hidden=True)
 def chat_cmd(
-    assessment_id: Optional[str] = typer.Option(None, "--assessment", "-id", help="Assessment to discuss."),
+    assessment_id: Optional[str] = typer.Option(None, "-id", help="Assessment to discuss."),
 ):
     settings, store, registry, scope = _context()
     try:
@@ -584,38 +717,101 @@ def chat_cmd(
         raise typer.Exit(code=1)
 
     assessment = store.latest_assessment() if assessment_id is None else store.get_assessment(assessment_id)
-    history: list[dict[str, str]] = []
-    console.print("[bold]Sentinel chat.[/bold] Type 'exit' to quit. Ask about findings, lab concepts, "
-                  "SQL, Bash, or basic Kali tools. Chat explains commands but does not execute them; "
-                  "use 'sentinel -a <IP>' to start an assessment.")
+    transcript_id = assessment.assessment_id if assessment is not None else "__global_chat__"
+    history: list[dict[str, str]] = [
+        {"role": item.role, "content": item.content}
+        for item in store.list_outputs(transcript_id)
+        if item.kind in {"chat_user", "chat_assistant"}
+        and item.role in {"user", "assistant"}
+    ]
+    console.print(
+        "[bold]Sentinel chat.[/bold] Type [cyan]resume assessment <id>[/cyan] "
+        "(or [cyan]resume assessment <>[/cyan] for the latest), then enter your next command. "
+        "Type 'exit' to quit."
+    )
     while True:
         try:
-            user_input = typer.prompt(">")
+            user_input = _read_session_input()
         except (EOFError, KeyboardInterrupt):
             break
         if user_input.strip().lower() in {"exit", "quit"}:
             break
+        is_resume, requested_id = _parse_chat_resume_request(user_input)
+        if is_resume:
+            resumed = (
+                store.get_assessment(requested_id)
+                if requested_id is not None
+                else store.latest_assessment()
+            )
+            if resumed is None:
+                _print_sentinel_prefix()
+                if requested_id:
+                    console.print(f"[red]No such assessment: {requested_id}[/red]")
+                else:
+                    console.print(
+                        "[yellow]No saved assessment found. Start one with "
+                        "'sentinel -a <target>'.[/yellow]"
+                    )
+                continue
+            assessment = resumed
+            transcript_id = assessment.assessment_id
+            history = [
+                {"role": item.role, "content": item.content}
+                for item in store.list_outputs(transcript_id)
+                if item.kind in {"chat_user", "chat_assistant"}
+                and item.role in {"user", "assistant"}
+            ]
+            recap = _build_resume_summary(assessment, store)
+            store.save_output(OutputRecord(
+                assessment_id=transcript_id,
+                kind="chat_user",
+                role="user",
+                content=user_input,
+            ))
+            store.save_output(OutputRecord(
+                assessment_id=transcript_id,
+                kind="resume_summary",
+                role="assistant",
+                content=recap,
+            ))
+            _print_sentinel_prefix()
+            console.print(recap)
+            continue
         context_note = ""
         if assessment is not None:
             ctx = build_context(assessment, store, registry)
             context_note = f"\n\n[Current assessment context: {ctx}]"
+        store.save_output(OutputRecord(
+            assessment_id=transcript_id, kind="chat_user",
+            role="user", content=user_input,
+        ))
         history.append({"role": "user", "content": user_input + context_note})
         try:
             reply = model.chat(history)
         except ModelRuntimeError as exc:
+            store.save_output(OutputRecord(
+                assessment_id=transcript_id, kind="model_error",
+                role="system", content=str(exc),
+            ))
             console.print(f"[red]Model error:[/red] {exc}")
             continue
         history.append({"role": "assistant", "content": reply})
+        store.save_output(OutputRecord(
+            assessment_id=transcript_id, kind="chat_assistant",
+            role="assistant", content=reply,
+        ))
+        _print_sentinel_prefix()
         console.print(reply)
 
 
 # --------------------------------------------------------------------------
 # sentinel -t   Tools
 # --------------------------------------------------------------------------
-@app.command("tools", help="List registered security tools, install status, and operations.")
+@app.command("tools", hidden=True)
 def tools_cmd():
     _, store, registry, _ = _context()
     tested_tools = store.successful_tool_names()
+    saved_tests = store.latest_tool_self_tests()
     for tool_name, passed in store.latest_tool_self_test_results().items():
         if passed:
             tested_tools.add(tool_name)
@@ -631,12 +827,35 @@ def tools_cmd():
     for tool in registry.all():
         status = tool.status()
         status.tested_ok = tool.name in tested_tools
+        saved = saved_tests.get(tool.name)
+        dependencies = saved.dependency_results if saved and saved.dependency_results else []
+        if dependencies:
+            binaries = "\n".join(Path(item.binary).name for item in dependencies)
+            installed = "\n".join(
+                "[green]yes[/green]" if item.installed else "[red]no[/red]"
+                for item in dependencies
+            )
+            versions = "\n".join(item.version or "-" for item in dependencies)
+            passed_count = sum(item.tested_ok for item in dependencies)
+            tested = (
+                f"[green]{passed_count}/{len(dependencies)}[/green]"
+                if passed_count == len(dependencies)
+                else f"[yellow]{passed_count}/{len(dependencies)}[/yellow]"
+            )
+        else:
+            binaries = "\n".join(Path(item).name for item in tool.dependency_binaries())
+            installed = "\n".join(
+                "[green]yes[/green]" if tool.is_binary_installed(item) else "[red]no[/red]"
+                for item in tool.dependency_binaries()
+            )
+            versions = status.version or "-"
+            tested = "[green]yes[/green]" if status.tested_ok else "[yellow]untested[/yellow]"
         table.add_row(
             status.tool_name,
-            status.binary,
-            "[green]yes[/green]" if status.installed else "[red]no[/red]",
-            status.version or "-",
-            "[green]yes[/green]" if status.tested_ok else "[yellow]untested[/yellow]",
+            binaries,
+            installed,
+            versions,
+            tested,
             ", ".join(
                 f"{name} ({'yes' if tool.is_operation_installed(op) else 'no'})"
                 for name, op in tool.operations().items()
@@ -644,12 +863,12 @@ def tools_cmd():
         )
     console.print(table)
     console.print(
-        "[dim]'Tested OK' reflects a successful real invocation or the latest local "
-        "'sentinel -test' smoke test, not merely that the binary is present.[/dim]"
+        "[dim]After 'sentinel -test', Binary, Installed, Version, and Tested OK come from "
+        "the saved result for each executable dependency. Tested OK is shown as passed/total.[/dim]"
     )
 
 
-@app.command("test", help="Run bounded local smoke tests for installed tool adapters.")
+@app.command("test", hidden=True)
 def test_tools_cmd(
     timeout: int = typer.Option(10, "--timeout", min=1, max=30, help="Per-tool timeout in seconds."),
 ):
@@ -660,46 +879,61 @@ def test_tools_cmd(
     table.add_column("Detail")
 
     for tool in registry.all():
-        if not tool.is_installed():
-            table.add_row(tool.name, "[yellow]skipped[/yellow]", f"{tool.binary} is not installed")
-            continue
-
-        argv = tool.self_test_argv()
         invocation = ToolInvocation(
             assessment_id="__tool_self_test__",
             tool_name=tool.name,
             operation="self_test",
-            args=argv,
+            args=[],
             risk=ActionRisk.SAFE,
             approved=True,
             started_at=datetime.now(timezone.utc),
         )
-        detail = ""
-        try:
-            result = subprocess.run(
-                argv, capture_output=True, text=True, timeout=timeout, shell=False,
+        details: list[str] = []
+        for binary in tool.dependency_binaries():
+            resolved_binary = tool.resolve_binary(binary)
+            dependency = ToolDependencyResult(
+                binary=resolved_binary,
+                installed=tool.is_binary_installed(binary),
             )
-            invocation.exit_code = result.returncode
-            output = (result.stdout or result.stderr or "").strip().splitlines()
-            detail = output[0][:140] if output else f"exit {result.returncode}"
-            if result.returncode != 0:
-                invocation.error = f"self-test exited with {result.returncode}"
-        except subprocess.TimeoutExpired:
-            invocation.timed_out = True
-            invocation.error = f"self-test timed out after {timeout}s"
-            detail = invocation.error
-        except Exception as exc:
-            invocation.error = f"self-test failed: {exc}"
-            detail = invocation.error
-        finally:
-            invocation.completed_at = datetime.now(timezone.utc)
-            store.save_invocation(invocation)
+            if not dependency.installed:
+                dependency.error = "not installed"
+                details.append(f"{Path(binary).name}: not installed")
+                invocation.dependency_results.append(dependency)
+                continue
+            argv = tool.dependency_self_test_argv(binary)
+            try:
+                result = subprocess.run(
+                    argv, capture_output=True, text=True, timeout=timeout, shell=False,
+                )
+                output = (result.stdout or result.stderr or "").strip().splitlines()
+                dependency.version = output[0][:140] if output else None
+                dependency.tested_ok = result.returncode == 0
+                if result.returncode != 0:
+                    dependency.error = f"exit {result.returncode}"
+            except subprocess.TimeoutExpired:
+                dependency.error = f"timed out after {timeout}s"
+            except Exception as exc:
+                dependency.error = str(exc)
+            invocation.dependency_results.append(dependency)
+            details.append(
+                f"{Path(binary).name}: "
+                f"{dependency.version or dependency.error or 'completed'}"
+            )
 
-        passed = invocation.exit_code == 0 and not invocation.error and not invocation.timed_out
+        primary = invocation.dependency_results[0]
+        invocation.exit_code = 0 if primary.tested_ok else 1
+        if not primary.tested_ok:
+            invocation.error = primary.error or "primary dependency self-test failed"
+        invocation.completed_at = datetime.now(timezone.utc)
+        store.save_invocation(invocation)
+
+        passed_count = sum(item.tested_ok for item in invocation.dependency_results)
+        total = len(invocation.dependency_results)
         table.add_row(
             tool.name,
-            "[green]OK[/green]" if passed else "[red]failed[/red]",
-            detail or "completed",
+            f"[green]{passed_count}/{total} OK[/green]" if passed_count == total
+            else f"[yellow]{passed_count}/{total} available[/yellow]",
+            "\n".join(details),
         )
 
     console.print(table)
@@ -709,7 +943,7 @@ def test_tools_cmd(
 # --------------------------------------------------------------------------
 # sentinel -a <target>   Start assessment
 # --------------------------------------------------------------------------
-@app.command("assess", help="Start an assessment by IP; confirm authorization when prompted.")
+@app.command("assess", hidden=True)
 def assess_cmd(
     target: str = typer.Argument(..., help="Lab machine IP or authorized hostname."),
     iterations: Optional[int] = typer.Option(None, "--max-iterations", help="Override the default iteration budget."),
@@ -718,7 +952,7 @@ def assess_cmd(
         help="Automatically approve intrusive actions (NOT recommended; use for scripted lab runs only).",
     ),
     session: bool = typer.Option(
-        True, "--session/--no-session",
+        False, "-session/-no-session",
         help="Enter the interactive investigation prompt after initial reconnaissance.",
     ),
 ):
@@ -750,8 +984,6 @@ def assess_cmd(
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=1)
 
-    console.print(f"[bold green]Started assessment {assessment.assessment_id}[/bold green] for target {target}")
-
     for _ in range(_INITIAL_RECON_ROUNDS):
         try:
             outcomes = agent.run_iteration(
@@ -760,18 +992,23 @@ def assess_cmd(
         except PolicyViolation as exc:
             console.print(f"[red]{exc}[/red]")
             break
-        _print_outcomes(outcomes)
+        # Bootstrap reconnaissance is intentionally quiet. Its individual
+        # tool invocations and evidence remain persisted for status, reports,
+        # and later agent decisions; the interactive UI gets one concise
+        # evidence summary instead of streaming internal orchestration.
 
-    _print_assessment_summary(assessment, store)
     if session:
+        _print_discovery_summary(assessment, store, include_leads=False)
         _assessment_session(agent, assessment, store)
+    else:
+        _print_assessment_start_result(assessment, store)
 
 
 # --------------------------------------------------------------------------
 # sentinel -s   Status
 # --------------------------------------------------------------------------
-@app.command("status", help="Show the current or specified assessment's status.")
-def status_cmd(assessment_id: Optional[str] = typer.Option(None, "--assessment", "-id")):
+@app.command("status", hidden=True)
+def status_cmd(assessment_id: Optional[str] = typer.Option(None, "-id")):
     _, store, registry, _ = _context()
     assessment = _resolve_assessment(store, assessment_id)
 
@@ -798,8 +1035,8 @@ def status_cmd(assessment_id: Optional[str] = typer.Option(None, "--assessment",
 # --------------------------------------------------------------------------
 # sentinel -f   Findings
 # --------------------------------------------------------------------------
-@app.command("findings", help="Show findings for the selected assessment.")
-def findings_cmd(assessment_id: Optional[str] = typer.Option(None, "--assessment", "-id")):
+@app.command("findings", hidden=True)
+def findings_cmd(assessment_id: Optional[str] = typer.Option(None, "-id")):
     _, store, _, _ = _context()
     assessment = _resolve_assessment(store, assessment_id)
     findings = store.list_findings(assessment.assessment_id)
@@ -821,41 +1058,30 @@ def findings_cmd(assessment_id: Optional[str] = typer.Option(None, "--assessment
 
 
 # --------------------------------------------------------------------------
-# sentinel -r   Report
+# Internal target for the public `-g <assessment_id>` shortcut.
 # --------------------------------------------------------------------------
-@app.command("report", help="Generate a Markdown and/or JSON report for the selected assessment.")
+@app.command("_report", hidden=True)
 def report_cmd(
-    assessment_id: Optional[str] = typer.Option(None, "--assessment", "-id"),
-    fmt: str = typer.Option("markdown", "--format", help="markdown | json | both"),
+    assessment_id: str = typer.Argument(...),
     out_dir: Optional[Path] = typer.Option(None, "--out", help="Output directory (defaults to configured reports dir)."),
 ):
     settings, store, _, _ = _context()
     assessment = _resolve_assessment(store, assessment_id)
     target_dir = out_dir or settings.reports_dir
 
-    paths = []
-    if fmt in ("markdown", "both"):
-        paths.append(generate_markdown_report(assessment, store, target_dir))
-    if fmt in ("json", "both"):
-        paths.append(generate_json_report(assessment, store, target_dir))
-    if not paths:
-        console.print("[red]Unknown --format. Use markdown, json, or both.[/red]")
-        raise typer.Exit(code=1)
-
-    assessment.report_paths.extend(str(p) for p in paths)
+    path = generate_markdown_report(assessment, store, target_dir)
+    assessment.report_paths.append(str(path))
     store.save_assessment(assessment)
-    for p in paths:
-        console.print(f"[green]Report written:[/green] {p}")
+    console.print(f"[green]Report written:[/green] {path}")
 
 
 # --------------------------------------------------------------------------
-# sentinel -resume <assessment_id>
+# Internal target for the public `-r <assessment_id>` shortcut.
 # --------------------------------------------------------------------------
-@app.command("resume", help="Resume a previously saved assessment.")
+@app.command("_resume", hidden=True)
 def resume_cmd(
     assessment_id: str = typer.Argument(...),
     auto_approve: bool = typer.Option(False, "--auto-approve"),
-    session: bool = typer.Option(True, "--session/--no-session"),
 ):
     settings, store, registry, scope = _context()
     try:
@@ -887,13 +1113,12 @@ def resume_cmd(
         _print_outcomes(outcomes)
 
     _print_assessment_summary(assessment, store)
-    if session:
-        _assessment_session(agent, assessment, store)
+    _assessment_session(agent, assessment, store)
 
 
 # --------------------------------------------------------------------------
 # Compatibility shim for the exact requested flag-style syntax:
-#   sentinel -c | -t | -a <target> | -s | -f | -r | -resume <id>
+#   sentinel -c | -t | -a <target> | -s | -f | -r <assessment_id> | -g <assessment_id>
 # Typer/Click model subcommands as words; this rewrites argv before Click
 # ever sees it so both styles work: `sentinel -c` and `sentinel chat`.
 # --------------------------------------------------------------------------
@@ -903,8 +1128,8 @@ _FLAG_TO_COMMAND = {
     "-a": "assess",
     "-s": "status",
     "-f": "findings",
-    "-r": "report",
-    "-resume": "resume",
+    "-r": "_resume",
+    "-g": "_report",
     "-test": "test",
 }
 
@@ -912,6 +1137,10 @@ _FLAG_TO_COMMAND = {
 def _rewrite_argv(argv: list[str]) -> list[str]:
     if not argv:
         return argv
+    # `-c -a <target>` is the conversational spelling of an interactive
+    # assessment, so add the explicit session option.
+    if len(argv) >= 2 and argv[0] == "-c" and argv[1] == "-a":
+        return ["assess"] + argv[2:] + ["-session"]
     head, rest = argv[0], argv[1:]
     mapped = _FLAG_TO_COMMAND.get(head)
     if mapped is None:
@@ -919,10 +1148,34 @@ def _rewrite_argv(argv: list[str]) -> list[str]:
     return [mapped] + rest
 
 
+def _show_startup_art(argv: list[str]) -> bool:
+    """Show the terminal identity for conversational Sentinel modes."""
+    return bool(argv) and (
+        argv[0] in {"chat", "_resume"}
+        or (argv[0] == "assess" and "-session" in argv)
+    )
+
+
 def main() -> None:
     import sys
 
-    sys.argv = [sys.argv[0]] + _rewrite_argv(sys.argv[1:])
+    # Windows may launch console scripts with a legacy CP-1252 stream even
+    # when the terminal supports Unicode. The banner uses block characters,
+    # so configure the text streams before Rich renders anything.
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8")
+
+    raw_args = sys.argv[1:]
+    if raw_args == ["--help"]:
+        _print_cli_help()
+        return
+
+    rewritten = _rewrite_argv(raw_args)
+    sys.argv = [sys.argv[0]] + rewritten
+    if _show_startup_art(rewritten):
+        _print_startup_art()
     app()
 
 

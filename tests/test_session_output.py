@@ -34,4 +34,29 @@ def test_action_output_prints_specific_interpretation(monkeypatch):
     assert "The homepage links to /netstat." in output
     assert "The /netstat endpoint may disclose connections." in output
     assert "I found 3 open services" not in output
-    assert "[sentinel] : Completed http.fetch_page." in output
+    assert "[Sentinel] : Completed http.fetch_page." in output
+
+
+def test_one_shot_assessment_result_is_compact(monkeypatch):
+    from types import SimpleNamespace
+    from sentinel import cli
+
+    buffer = StringIO()
+    monkeypatch.setattr(cli, "console", Console(file=buffer, force_terminal=False))
+    assessment = SimpleNamespace(assessment_id="assess_123")
+    service = SimpleNamespace(
+        port=80,
+        protocol="tcp",
+        service_name="http",
+        product="Gunicorn",
+        version=None,
+    )
+    store = SimpleNamespace(list_services=lambda _assessment_id: [service])
+
+    cli._print_assessment_start_result(assessment, store)
+
+    assert buffer.getvalue() == (
+        "Found 1 open service:\n"
+        "  80/tcp http — Gunicorn\n"
+        "assessment started assess_123\n"
+    )

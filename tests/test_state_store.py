@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from sentinel.schemas import Assessment, AssessmentPhase, Finding, FindingSeverity, Service, ToolInvocation, VerificationStatus
+from sentinel.schemas import Assessment, AssessmentPhase, Finding, FindingSeverity, OutputRecord, Service, ToolDependencyResult, ToolInvocation, VerificationStatus
 from sentinel.state_store import StateStore
 
 
@@ -26,6 +26,24 @@ def test_assessment_survives_new_store_instance(tmp_settings):
     loaded = store2.get_assessment(a.assessment_id)
     assert loaded is not None
     assert loaded.target == "10.10.10.5"
+
+
+def test_outputs_survive_restart_and_keep_order(tmp_settings):
+    store1 = StateStore(tmp_settings.db_path)
+    first = OutputRecord(
+        assessment_id="assess_1", kind="chat_user", role="user", content="inspect HTTP",
+    )
+    second = OutputRecord(
+        assessment_id="assess_1", kind="chat_assistant", role="assistant", content="HTTP inspected",
+    )
+    store1.save_output(first)
+    store1.save_output(second)
+
+    outputs = StateStore(tmp_settings.db_path).list_outputs("assess_1")
+    assert [(item.kind, item.content) for item in outputs] == [
+        ("chat_user", "inspect HTTP"),
+        ("chat_assistant", "HTTP inspected"),
+    ]
 
 
 def test_latest_assessment_orders_by_created_at(store: StateStore):
@@ -87,3 +105,31 @@ def test_latest_self_test_result_overrides_older_result(store: StateStore):
     ))
 
     assert store.latest_tool_self_test_results() == {"tshark": False}
+
+
+def test_self_test_persists_binary_versions(store: StateStore):
+    invocation = ToolInvocation(
+        assessment_id="__tool_self_test__",
+        tool_name="ssh",
+        operation="self_test",
+        exit_code=0,
+        completed_at=datetime.now(timezone.utc),
+        dependency_results=[
+            ToolDependencyResult(
+                binary="nmap", installed=True,
+                version="Nmap version 7.993", tested_ok=True,
+            ),
+            ToolDependencyResult(
+                binary="python.exe", installed=True,
+                version="Python 3.14.0", tested_ok=True,
+            ),
+        ],
+    )
+    store.save_invocation(invocation)
+
+    saved = store.latest_tool_self_tests()["ssh"]
+
+    assert [(item.binary, item.version) for item in saved.dependency_results] == [
+        ("nmap", "Nmap version 7.993"),
+        ("python.exe", "Python 3.14.0"),
+    ]

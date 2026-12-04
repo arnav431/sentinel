@@ -94,6 +94,13 @@ def test_registry_has_expected_tools():
     assert {"nmap", "http", "ssh", "ftp", "smb", "dns", "nuclei", "zap", "tshark"}.issubset(names)
 
 
+def test_ssh_reports_every_executable_dependency():
+    ssh = default_registry().get("ssh")
+
+    assert ssh is not None
+    assert ssh.dependency_binaries() == ["nmap", sys.executable]
+
+
 def test_resolve_unknown_tool_raises():
     registry = default_registry()
     with pytest.raises(KeyError):
@@ -138,6 +145,22 @@ def test_tshark_live_capture_is_bounded_and_target_filtered():
     assert "10" in argv
     assert "100" in argv
     assert "10.10.10.5" in argv
+
+
+def test_tshark_finds_standard_windows_install(monkeypatch, tmp_path):
+    from sentinel.tools.tshark import TSharkTool
+
+    executable = tmp_path / "Wireshark" / "tshark.exe"
+    executable.parent.mkdir()
+    executable.write_bytes(b"")
+    monkeypatch.setenv("ProgramFiles", str(tmp_path))
+    monkeypatch.setattr("sentinel.tools.tshark.shutil.which", lambda _name: None)
+
+    tool = TSharkTool()
+
+    assert tool.resolve_binary("tshark") == str(executable)
+    assert tool.is_binary_installed("tshark")
+    assert tool.dependency_self_test_argv("tshark") == [str(executable), "--version"]
 
 
 def test_tshark_protocol_details_use_fixed_fields(tmp_path):

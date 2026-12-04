@@ -1,0 +1,70 @@
+# Local secrets and environment overrides
+.env
+.env.*
+!.env.example
+
+# Local environments and editor settings
+.venv/
+.venv*/
+venv/
+.vscode/
+.idea/
+*.code-workspace
+
+# Python caches and tooling state
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Build and packaging output
+build/
+dist/
+wheelhouse/
+
+# Logs, temporary files, and OS metadata
+*.log
+*.tmp
+*.temp
+*.bak
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Runtime assessment data
+data/*.db
+data/evidence/
+data/reports/
+
+# Local model-training output (keep scripts, configs, and datasets)
+training/checkpoints/
+training/outputs/
+training/runs/
+training/wandb/
+checkpoints/
+outputs/
+runs/
+wandb/
+*.safetensors
+*.gguf
+*.ckpt
+adapter_model.bin
+adapter_model.safetensors
+
+# User-added knowledge stays local; curated project material remains tracked
+knowledge/*
+!knowledge/.gitkeep
+!knowledge/curated/
+knowledge/curated/*
+!knowledge/curated/htb-soc-analyst-prerequisites/
+!knowledge/curated/htb-soc-analyst-prerequisites/**

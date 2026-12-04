@@ -17,6 +17,7 @@ def _gather(assessment: Assessment, store: StateStore) -> dict:
         "hypotheses": [h.model_dump(mode="json") for h in store.list_hypotheses(assessment.assessment_id)],
         "findings": [f.model_dump(mode="json") for f in store.list_findings(assessment.assessment_id)],
         "invocations": [i.model_dump(mode="json") for i in store.list_invocations(assessment.assessment_id)],
+        "outputs": [o.model_dump(mode="json") for o in store.list_outputs(assessment.assessment_id)],
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
 
@@ -66,6 +67,20 @@ def generate_markdown_report(assessment: Assessment, store: StateStore, out_dir:
     else:
         lines.append("_No tool invocations recorded yet._")
     lines.append("")
+
+    lines.append("## Saved Output Journal")
+    lines.append("")
+    if data["outputs"]:
+        for output in data["outputs"]:
+            lines.append(f"### {output['created_at']} — {output['kind']} ({output['role']})")
+            lines.append("")
+            lines.append("```text")
+            lines.append(output["content"].replace("```", "` ` `"))
+            lines.append("```")
+            lines.append("")
+    else:
+        lines.append("_No generated outputs recorded yet._")
+        lines.append("")
 
     lines.append("## Hypotheses Tested")
     lines.append("")

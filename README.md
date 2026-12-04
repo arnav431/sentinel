@@ -72,11 +72,12 @@ Use `ssh shell` to open a manual interactive terminal after the same credential 
 scope checks. Sentinel asks for approval, attaches the current console to the target,
 and returns to the investigation prompt when the remote shell exits.
 
-After the initial reconnaissance steps, `sentinel -a` prints a compact recap of observed
-services and opens an investigation prompt. Tell Sentinel what to investigate in plain
+After the initial reconnaissance steps, `sentinel -a` prints a compact list of observed
+services and the saved assessment ID, then exits. Use `sentinel -c -a <target>` to open
+an interactive investigation prompt. Tell Sentinel what to investigate in plain
 English, such as `investigate the MySQL service` or `inspect the web server`. Each request
 is converted into one registered tool operation, checked against scope and argument
-schemas, and executed only after any required approval. Use `--no-session` for scripts.
+schemas, and executed only after any required approval.
 
 Sentinel stores searchable chunks in a local SQLite database under `data/` and retrieves relevant excerpts for model prompts. This is retrieval-augmented generation (RAG), not model fine-tuning; the OpenRouter model weights remain unchanged. Retrieved excerpts are sent to OpenRouter with the prompt, so do not index private or confidential materials. Supported formats are text, Markdown, RST, and text-based PDFs; scanned PDFs need OCR first.
 
@@ -90,15 +91,14 @@ Sentinel stores searchable chunks in a local SQLite database under `data/` and r
 | `sentinel -c` | Interactive chat with the configured OpenRouter model about the current assessment. Never executes tools from chat. |
 | `sentinel -t` | List registered tools, install status, versions, operations. |
 | `sentinel -test` | Run bounded, local-only smoke tests for installed adapters and persist their current Tested OK result. |
-| `sentinel -a <target> [--max-iterations N] [--no-session]` | Confirm authorization, run the internal reconnaissance bootstrap, then enter the plain-English investigation session by default. |
-| `sentinel -s` | Status of the current/most recent (or `--assessment <id>`) assessment. |
+| `sentinel -a <target> [--max-iterations N]` | Confirm authorization, run the reconnaissance bootstrap, print discovered services and the assessment ID, then exit. |
+| `sentinel -c -a <target> [--max-iterations N]` | Start an assessment and continue in the interactive investigation session. |
+| `sentinel -s [-id <id>]` | Status of the current/most recent or selected assessment. |
 | `sentinel -f` | List findings with severity, confidence, verification status. |
-| `sentinel -r [--format markdown\|json\|both]` | Generate a report. |
-| `sentinel -resume <assessment_id>` | Resume a saved assessment; revalidates scope and approvals first. |
+| `sentinel -g <assessment_id>` | Generate the assessment report. |
+| `sentinel -r <assessment_id>` | Resume a saved assessment; revalidates scope and approvals first. |
 
-Both the flag style above and word-style commands work: `sentinel assess
-10.10.10.5`, `sentinel chat`, `sentinel tools`, `sentinel status`,
-`sentinel findings`, `sentinel report`, and `sentinel resume <id>`.
+Run `sentinel --help` for the current command summary.
 
 ## Architecture
 

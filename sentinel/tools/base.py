@@ -14,6 +14,7 @@ import os
 import shutil
 import subprocess
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable, Type
 
 from pydantic import BaseModel
@@ -72,6 +73,28 @@ class ToolAdapter(abc.ABC):
 
     def is_operation_installed(self, operation: OperationSpec) -> bool:
         return shutil.which(operation.binary or self.binary) is not None
+
+    def dependency_binaries(self) -> list[str]:
+        """Executables used by at least one operation, primary first."""
+        binaries = [self.binary]
+        for operation in self._operations.values():
+            binary = operation.binary or self.binary
+            if binary not in binaries:
+                binaries.append(binary)
+        return binaries
+
+    def is_binary_installed(self, binary: str) -> bool:
+        resolved = self.resolve_binary(binary)
+        return Path(resolved).is_file() or shutil.which(resolved) is not None
+
+    def resolve_binary(self, binary: str) -> str:
+        """Resolve an executable for testing; adapters may add platform paths."""
+        return shutil.which(binary) or binary
+
+    def dependency_self_test_argv(self, binary: str) -> list[str]:
+        if binary == self.binary:
+            return self.self_test_argv()
+        return [self.resolve_binary(binary), "--version"]
 
     def version(self) -> str | None:
         """Return the first useful line from the adapter's local smoke test."""

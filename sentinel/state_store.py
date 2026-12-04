@@ -18,6 +18,7 @@ from sentinel.schemas import (
     Finding,
     Hypothesis,
     PendingApproval,
+    OutputRecord,
     ScopeEntry,
     Service,
     ToolInvocation,
@@ -65,6 +66,16 @@ CREATE TABLE IF NOT EXISTS approvals (
     assessment_id TEXT NOT NULL,
     data TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS outputs (
+    output_id TEXT PRIMARY KEY,
+    assessment_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    role TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    data TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_outputs_assessment_created
+    ON outputs(assessment_id, created_at);
 """
 
 
@@ -233,6 +244,28 @@ class StateStore:
             for name, invocation in latest.items()
         }
 
+    def latest_tool_self_tests(self) -> dict[str, ToolInvocation]:
+        """Latest complete persisted self-test record for every adapter."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT data FROM invocations WHERE operation = 'self_test'"
+            ).fetchall()
+        latest: dict[str, ToolInvocation] = {}
+        for row in rows:
+            try:
+                invocation = ToolInvocation.model_validate_json(row[0])
+            except Exception:
+                continue
+            previous = latest.get(invocation.tool_name)
+            current_time = invocation.completed_at or invocation.started_at
+            previous_time = (previous.completed_at or previous.started_at) if previous else None
+            if previous is None or (
+                current_time is not None
+                and (previous_time is None or current_time > previous_time)
+            ):
+                latest[invocation.tool_name] = invocation
+        return latest
+
     # ---- Hypotheses --------------------------------------------------
     def save_hypothesis(self, hyp: Hypothesis) -> None:
         hyp.updated_at = datetime.now(timezone.utc)
@@ -291,3 +324,32 @@ class StateStore:
                 (assessment_id,),
             ).fetchall()
         return [PendingApproval.model_validate_json(r[0]) for r in rows]
+
+    # ---- Generated/user outputs --------------------------------------
+    def save_output(self, output: OutputRecord) -> None:
+        """Append an output event. Output IDs make retries idempotent."""
+        with self._conn() as conn:
+            conn.execute(
+                """INSERT INTO outputs
+                   (output_id, assessment_id, kind, role, created_at, data)
+                   VALUES (?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(output_id) DO UPDATE SET data = excluded.data""",
+                (
+                    output.output_id,
+                    output.assessment_id,
+                    output.kind,
+                    output.role,
+                    output.created_at.isoformat(),
+                    output.model_dump_json(),
+                ),
+            )
+
+    def list_outputs(self, assessment_id: str) -> list[OutputRecord]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                """SELECT data FROM outputs
+                   WHERE assessment_id = ?
+                   ORDER BY created_at ASC, rowid ASC""",
+                (assessment_id,),
+            ).fetchall()
+        return [OutputRecord.model_validate_json(r[0]) for r in rows]
