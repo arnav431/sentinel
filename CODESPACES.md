@@ -28,7 +28,18 @@ When setup finishes, run:
 ```bash
 sentinel -t
 sentinel -test
-python -m pytest -q
+.venv-codespaces/bin/python -m pytest -q
+```
+
+The setup creates `.venv-codespaces` inside the repository and links its
+`sentinel` executable into `~/.local/bin`. If an older Codespace reports
+`sentinel: command not found` or `No module named pip`, run:
+
+```bash
+cd /workspaces/sentinel
+bash .devcontainer/post-create.sh
+source ~/.bashrc
+sentinel --help
 ```
 
 Start an authorized assessment:
