@@ -1,0 +1,12 @@
+{
+  "name": "Sentinel Demo",
+  "image": "mcr.microsoft.com/devcontainers/python:3.11",
+  "onCreateCommand": "sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y nmap tshark curl smbclient dnsutils openssh-client sshpass && pip install -e .",
+  "postCreateCommand": "sentinel -t",
+  "hostRequirements": { "cpus": 2 },
+  "secrets": {
+    "OPENROUTER_API_KEY": {
+      "description": "Your OpenRouter API key for the hosted LLM"
+    }
+  }
+}
